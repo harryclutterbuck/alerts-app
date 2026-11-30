@@ -56,6 +56,7 @@ def normalise(r: dict) -> dict | None:
         "url": f"https://doi.org/{doi}" if doi else f"https://europepmc.org/article/PPR/{rid}",
         "is_oa": str(r.get("isOpenAccess") or "").upper() == "Y",
         "is_preprint": True,
+        "language": r.get("language"),
     }
 
 

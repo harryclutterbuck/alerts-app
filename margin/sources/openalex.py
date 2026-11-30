@@ -11,7 +11,7 @@ from .http import get
 log = logging.getLogger("margin.openalex")
 BASE = "https://api.openalex.org/works"
 SELECT = ("id,doi,display_name,publication_date,authorships,primary_location,"
-          "open_access,type,abstract_inverted_index")
+          "open_access,type,language,abstract_inverted_index")
 
 
 def rebuild_abstract(inv: dict | None) -> str:
@@ -52,6 +52,7 @@ def normalise(w: dict) -> dict | None:
         "url": w.get("doi") or loc.get("landing_page_url") or w["id"],
         "is_oa": bool((w.get("open_access") or {}).get("is_oa")),
         "is_preprint": is_preprint,
+        "language": w.get("language"),
     }
 
 

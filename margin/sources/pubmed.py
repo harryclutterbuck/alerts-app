@@ -51,6 +51,7 @@ def parse(xml_bytes: bytes) -> list[dict]:
             "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
             "is_oa": "pmc" in ids,            # heuristic: a PMC record usually means free full text
             "is_preprint": False,
+            "language": [l.text for l in art.findall("Language") if l.text],
         })
     return [p for p in out if p["title"]]
 
