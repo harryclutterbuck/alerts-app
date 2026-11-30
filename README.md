@@ -28,6 +28,7 @@ Key decisions
 - **Consent:** double opt-in per alert. The confirmation time and wording version are stored. GET on the unsubscribe link only shows a button; the POST does the work, so email scanners cannot unsubscribe people. Emails carry `List-Unsubscribe` one-click headers.
 - **Re-runs are safe.** Ingest re-scans a lookback window (indexes lag), duplicates merge, and `(alert, paper)` is a primary key, so nobody is notified twice. A preprint later published merges into one record without re-notifying.
 - **Alerts only cover papers that arrive after confirmation.**
+- **English only.** Papers tagged with another language, or with a clearly non-English title or script, are skipped at ingest (`margin/lang.py`). The ingest log counts how many were skipped.
 
 ## Run it for real
 
