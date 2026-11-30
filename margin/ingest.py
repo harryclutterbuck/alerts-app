@@ -2,7 +2,7 @@
 import logging
 from datetime import date, timedelta
 
-from . import db
+from . import db, lang
 from .config import Config
 from .sources import arxiv, europepmc, openalex, pubmed
 
@@ -42,13 +42,16 @@ def run_ingest(conn, cfg: Config, days: int | None = None, only=None, fetch_map=
     for name, fn in sources.items():
         if only and name not in only:
             continue
-        new = seen = late = 0
+        new = seen = late = other_lang = 0
         late_after = LATE_AFTER_DAYS.get(name)
         today = db.now_dt().date()
         try:
             for p in fn():
-                _, is_new = db.upsert_paper(conn, p)
                 seen += 1
+                if not lang.is_english(p.get("language"), p["title"], p.get("abstract", "")):
+                    other_lang += 1          # Margin starts in England: papers not in English are left out
+                    continue
+                _, is_new = db.upsert_paper(conn, p)
                 new += is_new
                 if is_new and late_after is not None and _age_days(p.get("published"), today) > late_after:
                     late += 1
@@ -63,12 +66,12 @@ def run_ingest(conn, cfg: Config, days: int | None = None, only=None, fetch_map=
         except Exception:
             log.exception("source %s failed; continuing with the others", name)
         conn.commit()
-        stats[name] = {"seen": seen, "new": new}
+        stats[name] = {"seen": seen, "new": new, "not_english": other_lang}
         if late_after is not None:
             stats[name]["late"] = late
-            log.info("%s: %d seen, %d new. %s", name, seen, new, _late_report(conn, name, new, late, late_after))
+            log.info("%s: %d seen, %d new, %d not in English (skipped). %s", name, seen, new, other_lang, _late_report(conn, name, new, late, late_after))
         else:
-            log.info("%s: %d seen, %d new", name, seen, new)
+            log.info("%s: %d seen, %d new, %d not in English (skipped)", name, seen, new, other_lang)
     return stats
 
 

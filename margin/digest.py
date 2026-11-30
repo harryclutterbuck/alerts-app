@@ -173,8 +173,8 @@ def render(cfg: Config, sub, groups):
                 f'{H.escape(p["title"])}</a>'
                 f'<div style="font:12.5px {SANS};color:{MUTE};margin:3px 0 6px">{H.escape(by)}<br>{H.escape(tags)}</div>'
                 f'<div style="font:14px/1.5 {SANS};color:{INK}">{_highlight(H.escape(_snippet(p["abstract"])), words)}</div>'
-                f'<div style="font:12.5px {SANS};margin-top:7px"><a href="{up}" style="color:{ACCENT}">More like this</a>'
-                f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Not relevant</a></div></div>')
+                f'<div style="font:12.5px {SANS};margin-top:7px"><a href="{up}" style="color:{ACCENT}">Good match</a>'
+                f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Poor match</a></div></div>')
             t += [p["title"], f"{by} | {tags}", _snippet(p["abstract"]), p["url"], ""]
         if extra:
             h.append(f'<div style="font:13px {SANS};color:{MUTE};padding:10px 0;border-top:1px solid {LINE}">'
@@ -201,6 +201,7 @@ def render(cfg: Config, sub, groups):
             f'<a href="{manage}" style="color:{ACCENT}">Edit or pause your alerts</a> &nbsp;·&nbsp; '
             f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Send feedback</a> &nbsp;·&nbsp; '
             f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a><br>'
+            f'Rating a paper “Good match” or “Poor match” helps order your future digests.<br>'
             f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex, PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
     text = "\n".join(t) + ad_text + f"\nEdit or pause: {manage}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
     headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
