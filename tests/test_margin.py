@@ -850,5 +850,58 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("mailto:hello@inthemargin.uk?subject=Feedback%20on%20Margin", self.mailer.sent[-1]["html"])
 
 
+    # ---- English only ----
+    def test_language_check_uses_tags_then_the_title_and_never_drops_english_on_thin_evidence(self):
+        from margin.lang import is_english as en
+        pt_title = "Efeitos do exercício físico na dor lombar em adultos: uma revisão sistemática"
+        self.assertFalse(en("por", "Exercise and back pain", "An English abstract."))      # tagged Portuguese
+        self.assertFalse(en("en", pt_title, "Aims: to review the effect of exercise on low back pain."))   # English abstract, Portuguese title
+        self.assertTrue(en(["eng", "por"], "Exercise and low back pain in adults", "Both languages."))
+        self.assertTrue(en("en-US", "Cells die in vitro", "Study."))
+        self.assertTrue(en(None, "Short", "Tiny."))
+        self.assertTrue(en(None, "Prime editing corrects a sickle cell mutation", "We compare CRISPR-based prime editors in stem cells."))
+        self.assertFalse(en(None, "Eficacia del ejercicio", "El objetivo fue evaluar los efectos del ejercicio sobre el dolor lumbar en adultos mayores con una revisión de ensayos controlados."))
+        self.assertFalse(en(None, "研究", "目的：评估运动对腰痛的影响。方法：随机对照试验。"))
+        self.assertFalse(en(None, "Исследование", "Цель: оценить влияние упражнений на боль в пояснице."))
+
+    def test_ingest_skips_papers_not_in_english_and_says_how_many(self):
+        from margin.ingest import run_ingest
+        ok = dict(PAPERS[0], source="openalex", source_id="en1", doi="10.1/en1", language="en")
+        pt = dict(PAPERS[0], source="openalex", source_id="pt1", doi="10.1/pt1", language="pt", title="Edição de bases em células")
+        pt2 = dict(PAPERS[0], source="openalex", source_id="pt2", doi="10.1/pt2", language="en",
+                   title="Efeitos do exercício na dor lombar em adultos", abstract="Short English abstract.")
+        stats = run_ingest(self.conn, self.cfg, fetch_map={"openalex": lambda: iter([ok, pt, pt2])})
+        self.assertEqual((stats["openalex"]["seen"], stats["openalex"]["new"], stats["openalex"]["not_english"]), (3, 1, 2))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0], 1)
+
+    def test_sources_pass_their_language_tag_on(self):
+        from margin.sources import europepmc, openalex, pubmed
+        w = {"id": "https://openalex.org/W1", "display_name": "T", "publication_date": "2026-01-01", "language": "pt", "type": "article"}
+        self.assertEqual(openalex.normalise(w)["language"], "pt")
+        xml = (b"<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>1</PMID><Article><Journal><Title>J</Title></Journal>"
+               b"<ArticleTitle>T</ArticleTitle><Abstract><AbstractText>A</AbstractText></Abstract><Language>por</Language><Language>eng</Language>"
+               b"</Article></MedlineCitation><PubmedData><ArticleIdList/></PubmedData></PubmedArticle></PubmedArticleSet>")
+        self.assertEqual(pubmed.parse(xml)[0]["language"], ["por", "eng"])
+        r = {"id": "PPR1", "title": "T", "abstractText": "A", "firstPublicationDate": "2026-01-01", "language": "eng"}
+        self.assertEqual(europepmc.normalise(r)["language"], "eng")
+
+    # ---- wording ----
+    def test_feedback_links_and_preprint_text_use_the_new_wording(self):
+        self.subscribe(include=["crispr"], exclude=[])
+        self.confirm_last()
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="W1", doi="10.1000/w.1", title="Wording CRISPR paper"))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        h = self.mailer.sent[-1]["html"]
+        self.assertIn(">Good match</a>", h)
+        self.assertIn(">Poor match</a>", h)
+        self.assertNotIn("More like this", h)
+        self.assertIn("helps order your future digests", h)
+        for path in ("/", "/manage"):
+            page = self.client.get(path).data.decode()
+            self.assertIn("completed peer review at a journal", page)
+            self.assertIn("provisional evidence", page)
+
 if __name__ == "__main__":
     unittest.main()
