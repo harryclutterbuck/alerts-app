@@ -60,6 +60,15 @@ h1{font:400 clamp(30px,4.4vw,46px)/1.08 var(--serif);letter-spacing:-.02em;margi
 .box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 .box input{flex:1;min-width:130px;border:0;background:transparent;font:inherit;color:var(--ink);padding:5px 4px;outline:none}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--soft);color:var(--ink);border-radius:7px;padding:4px 6px 4px 10px;font-weight:500;font-size:14px}
+.chip.person i{font:600 10.5px/1 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:4px;padding:3px 5px;font-style:normal}
+.aubox{position:relative}
+.aulist{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 4px);background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(16,24,40,.14);overflow:hidden}
+.aulist .hd{padding:7px 12px;font:600 11px var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.aulist button{all:unset;box-sizing:border-box;display:block;width:100%;padding:8px 12px;cursor:pointer}
+.aulist button b{display:block;font-weight:600;font-size:14px}
+.aulist button span{display:block;font-size:12.5px;color:var(--mute)}
+.aulist button:hover,.aulist button[aria-selected=true]{background:var(--soft)}
+.aulist button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .chip.x{background:transparent;border:1px solid var(--bad);color:var(--bad);text-decoration:line-through}
 .chip button{all:unset;cursor:pointer;width:18px;height:18px;line-height:18px;text-align:center;border-radius:5px;color:var(--mute)}
 .chip button:hover{background:var(--line)}
@@ -141,16 +150,18 @@ mark{background:var(--hl);color:var(--hl-ink);border-radius:3px;padding:0 2px}
     <section class="card" id="form-card" aria-label="Create an alert">
       <div id="form">
         <div class="field">
-          <label for="inc">Topics to follow</label>
-          <p class="sub" style="margin-bottom:3px">Press Enter after each topic.</p>
+          <label for="inc">Topics or authors to follow</label>
+          <p class="sub" style="margin-bottom:3px">Press Enter after each topic, or pick an author from the list.</p>
           <details class="tip"><summary>Search tips</summary><div class="tipbody"><ul>
             <li><b>Exact phrase:</b> use quotes, like <b>“base editing”</b>.</li>
             <li><b>Either word:</b> <b>cancer OR tumour</b>.</li>
             <li><b>Both words:</b> <b>cancer AND immunotherapy</b>, or just put a space between them.</li>
             <li><b>Grouping:</b> <b>(cancer OR tumour) AND immunotherapy</b>. AND is applied before OR, so use brackets to be sure.</li>
             <li>Each topic you add is either/or: you get papers matching any of them.</li>
+            <li><b>Authors:</b> start typing a name and pick the right person from the list, which shows their institution and paper count. You’ll get their new papers as well as anything matching your topics.</li>
           </ul></div></details>
-          <div class="box" id="incbox" data-for="inc"><input id="inc" placeholder="e.g. CRISPR base editing" autocomplete="off"></div>
+          <div class="aubox"><div class="box" id="incbox" data-for="inc"><input id="inc" placeholder="Pick an author, or search a topic / keyword" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="aulist" aria-autocomplete="list"></div>
+          <div class="aulist" id="aulist" role="listbox" aria-label="Authors" hidden></div></div>
           <div class="try">Try: <button data-add="machine learning">machine learning</button><button data-add="biofeedback">biofeedback</button><button data-add="“gene therapy”">“gene therapy”</button><button data-add="(stroke OR concussion) AND rehabilitation">(stroke OR concussion) AND rehabilitation</button></div>
         </div>
         <div class="field">
@@ -220,7 +231,7 @@ mark{background:var(--hl);color:var(--hl-ink);border-radius:3px;padding:0 2px}
 const API=location.protocol==="file:"?"http://127.0.0.1:5000":"";
 const SRC={openalex:"OpenAlex",pubmed:"PubMed",arxiv:"arXiv",biorxiv:"bioRxiv",europepmc:"Europe PMC"};
 const PRE=["arxiv","biorxiv","europepmc"];   // every preprint server; one switch controls them all
-const S={inc:[],exc:[],freq:"Weekly",view:"list"};
+const S={inc:[],exc:[],au:[],freq:"Weekly",view:"list"};   // au: followed authors, [{id,name,hint}]
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const clean=t=>t.replace(/[“”"]/g,"").trim().toLowerCase();
@@ -233,6 +244,7 @@ const n=d=>d.count.toLocaleString()+(d.capped?"+":"");
 const list=(a,w)=>a.length<2?a.join(""):a.slice(0,-1).join(", ")+" "+w+" "+a[a.length-1];
 const q=t=>"“"+t.replace(/[“”"]/g,"").trim()+"”";
 let data=null,seq=0,timer=0;
+const hasQuery=()=>raw("inc").length||S.au.length;
 const raw=k=>{const v=[...S[k]],live=$(k).value.trim();if(live&&!v.some(x=>clean(x)===clean(live)))v.push(live);return v};
 const pubs=()=>[...document.querySelectorAll("#src input:checked")].map(i=>i.value.toLowerCase());
 const sources=()=>[...pubs(),...PRE];            // the preprint switch (not these) decides whether preprints are wanted
@@ -241,6 +253,12 @@ const none=()=>!pubs().length&&!$("pre").checked;
 function chips(kind){
   const box=$(kind+"box"),inp=$(kind);
   box.querySelectorAll(".chip").forEach(c=>c.remove());
+  if(kind==="inc")S.au.forEach((a,i)=>{
+    const c=document.createElement("span");c.className="chip person";c.title=a.hint||"";
+    c.innerHTML="<i>Author</i>"+esc(a.name)+'<button aria-label="Stop following '+esc(a.name)+'">×</button>';
+    c.querySelector("button").onclick=e=>{e.stopPropagation();S.au.splice(i,1);chips("inc");refresh()};
+    box.insertBefore(c,inp);
+  });
   S[kind].forEach((t,i)=>{
     const c=document.createElement("span");c.className="chip"+(kind==="exc"?" x":"");
     c.innerHTML=esc(t)+'<button aria-label="Remove '+esc(t)+'">×</button>';
@@ -253,13 +271,48 @@ function add(kind,v){
   if(!v||S[kind].some(x=>clean(x)===clean(v)))return;
   S[kind].push(v);chips(kind);refresh();
 }
+// Author picker: after a short pause in typing, ask the server for people with that name.
+let aRes=[],aSel=-1,aTimer=0,aSeq=0;
+const aulist=$("aulist");
+function closeAu(){aRes=[];aSel=-1;aulist.hidden=true;aulist.innerHTML="";$("inc").setAttribute("aria-expanded","false")}
+function showAu(){
+  if(!aRes.length)return closeAu();
+  aulist.innerHTML='<div class="hd">Authors: pick one to follow their new papers</div>'+aRes.map((a,i)=>
+    '<button type="button" role="option" data-i="'+i+'" aria-selected="'+(i===aSel)+'"><b>'+esc(a.name)+'</b><span>'+esc([a.hint,a.works.toLocaleString()+(a.works===1?" paper":" papers")].filter(Boolean).join(" · "))+'</span></button>').join("");
+  aulist.hidden=false;$("inc").setAttribute("aria-expanded","true");
+}
+function pickAu(i){
+  const a=aRes[i];if(!a)return;
+  if(!S.au.some(x=>x.id===a.id))S.au.push({id:a.id,name:a.name,hint:a.hint});
+  $("inc").value="";closeAu();chips("inc");refresh();$("inc").focus();
+}
+aulist.addEventListener("mousedown",e=>e.preventDefault());      // keep focus in the box, so picking doesn't also add the typed text as a topic
+aulist.addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(b)pickAu(+b.dataset.i)});
+$("inc").addEventListener("input",()=>{
+  clearTimeout(aTimer);const t=$("inc").value.trim();
+  if(t.length<3||/[()"“”]/.test(t)||/\b(and|or)\b/i.test(t))return closeAu();     // search syntax means a topic, not a name
+  aTimer=setTimeout(async()=>{
+    const my=++aSeq;
+    try{
+      const j=await(await fetch(API+"/api/authors?q="+encodeURIComponent(t))).json();
+      if(my!==aSeq||$("inc").value.trim()!==t)return;
+      aRes=(j.results||[]).filter(a=>!S.au.some(x=>x.id===a.id));aSel=-1;showAu();
+    }catch(e){closeAu()}
+  },300);
+});
 ["inc","exc"].forEach(k=>{
   const inp=$(k);
   inp.addEventListener("keydown",e=>{
-    if(e.key==="Enter"||e.key===","){e.preventDefault();add(k,inp.value);inp.value=""}
-    else if(e.key==="Backspace"&&!inp.value&&S[k].length){S[k].pop();chips(k);refresh()}
+    if(k==="inc"&&aRes.length&&(e.key==="ArrowDown"||e.key==="ArrowUp")){
+      e.preventDefault();aSel=(aSel+(e.key==="ArrowDown"?1:-1)+aRes.length+1)%(aRes.length+1);if(aSel===aRes.length)aSel=-1;showAu();return}
+    if(k==="inc"&&e.key==="Escape"){closeAu();return}
+    if(k==="inc"&&e.key==="Enter"&&aSel>=0){e.preventDefault();pickAu(aSel);return}
+    if(e.key==="Enter"||e.key===","){e.preventDefault();add(k,inp.value);inp.value="";if(k==="inc")closeAu()}
+    else if(e.key==="Backspace"&&!inp.value){
+      if(S[k].length){S[k].pop();chips(k);refresh()}
+      else if(k==="inc"&&S.au.length){S.au.pop();chips("inc");refresh()}}
   });
-  inp.addEventListener("blur",()=>{if(inp.value.trim()){add(k,inp.value);inp.value=""}});
+  inp.addEventListener("blur",()=>{if(k==="inc")closeAu();if(inp.value.trim()){add(k,inp.value);inp.value=""}});
   inp.addEventListener("input",refresh);
   $(k+"box").onclick=()=>inp.focus();
 });
@@ -275,23 +328,23 @@ document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{
 document.querySelectorAll("#src input,#oa,#pre").forEach(i=>i.onchange=refresh);
 
 // Ask the server for matches, a moment after the person stops typing.
-function refresh(){clearTimeout(timer);timer=setTimeout(fetchPreview,250);if(!raw("inc").length){data=null;render()}else meta()}
+function refresh(){clearTimeout(timer);timer=setTimeout(fetchPreview,250);if(!hasQuery()){data=null;render()}else meta()}
 const filtered=()=>pubs().length<2||$("oa").checked||!$("pre").checked;
 async function post(body){
   const r=await fetch(API+"/api/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   return{ok:r.ok,j:await r.json()};
 }
 async function fetchPreview(){
-  const include=raw("inc"),my=++seq;
-  if(!include.length){data=null;return render()}
+  const include=raw("inc"),authors=S.au,my=++seq;
+  if(!hasQuery()){data=null;return render()}
   const src=sources();
   if(none()){data={count:0,papers:[],nosrc:true};return render()}
   const exclude=raw("exc");
   try{
     // When any filter is on, also ask what the same topics return without filters, so we can say what they hide.
     const [a,b]=await Promise.all([
-      post({include,exclude,sources:src,oa_only:$("oa").checked,preprints:$("pre").checked}),
-      filtered()?post({include,exclude,sources:FULL,oa_only:false,preprints:true}):null]);
+      post({include,exclude,authors,sources:src,oa_only:$("oa").checked,preprints:$("pre").checked}),
+      filtered()?post({include,exclude,authors,sources:FULL,oa_only:false,preprints:true}):null]);
     if(my!==seq)return;               // a newer request has already been sent
     data=a.ok?a.j:{error:a.j.error||"Something went wrong."};
     if(a.ok&&b&&b.ok)data.relaxed=b.j.count;
@@ -322,10 +375,12 @@ function renderNotice(){
 }
 function renderSummary(){
   const el=$("sum"),inc=raw("inc");
-  if(!inc.length){el.hidden=true;return}
+  if(!hasQuery()){el.hidden=true;return}
   const exc=raw("exc"),s=pubs(),c=conflict(),f=S.freq;
-  let t=(f==="Instant"?"You’ll get an email as soon as a new paper about ":"You’ll get a "+f.toLowerCase()+" email with new papers about ")
-    +list(inc.map(q),"or")+(f==="Instant"?" is published":"");
+  const X=list(inc.map(q),"or"),Y=list(S.au.map(a=>a.name),"or");
+  let t=f==="Instant"
+    ?"You’ll get an email as soon as a new paper "+(inc.length?"about "+X:"")+(inc.length&&S.au.length?" is published, or as soon as one by "+Y:"")+(inc.length?"":"by "+Y)+" is published"
+    :"You’ll get a "+f.toLowerCase()+" email with new papers "+(inc.length?"about "+X:"")+(inc.length&&S.au.length?", plus any new paper by "+Y:"")+(inc.length?"":"by "+Y);
   if(exc.length)t+=", leaving out "+list(exc.map(q),"and");
   const names=[...s.map(x=>SRC[x]),...($("pre").checked?["preprint servers"]:[])];
   t+=s.length===2&&$("pre").checked?" from all sources":" from "+list(names,"and");
@@ -350,7 +405,7 @@ function render(){
   meta();
   const out=$("out"),cnt=$("count");
   const words=[...new Set(raw("inc").flatMap(t=>clean(t).replace(/[()]/g," ").split(/\s+/)).filter(w=>w.length>2&&w!=="and"))];
-  if(!data){cnt.textContent="";out.innerHTML='<div class="empty"><b>Your matches will appear here</b>Add a topic on the left, or tap one of the examples.</div>';return}
+  if(!data){cnt.textContent="";out.innerHTML='<div class="empty"><b>Your matches will appear here</b>Add a topic or pick an author on the left, or tap one of the examples.</div>';return}
   if(data.offline){cnt.textContent="";out.innerHTML='<div class="empty"><b>Can’t reach the server</b>Start it with <code>python3 -m margin serve</code> and reload this page.</div>';return}
   if(data.error){cnt.textContent="";out.innerHTML='<div class="empty"><b>Something went wrong</b>'+esc(data.error)+'</div>';return}
   if(data.nosrc){cnt.textContent="";out.innerHTML='<div class="empty"><b>No sources selected</b>Tick at least one source on the left.</div>';return}
@@ -360,13 +415,13 @@ function render(){
   const au=p=>p.authors.slice(0,4).join(", ")+(p.authors.length>4?" et al.":"");
   if(S.view==="list"){
     out.innerHTML='<div class="list">'+list.map(p=>
-      '<article class="paper"><div class="meta"><span class="tag">'+esc(SRC[p.source]||p.source)+'</span>'+(p.is_oa?'<span class="tag oa">Open access</span>':'')+(p.is_preprint?'<span class="tag" title="Shared before peer review">Preprint (not peer reviewed)</span>':'')+'<span>'+esc(p.venue)+' · '+esc(ago(p.published))+'</span></div>'+
+      '<article class="paper"><div class="meta"><span class="tag">'+esc(SRC[p.source]||p.source)+'</span>'+(p.by?'<span class="tag" title="You follow this author">By '+esc(p.by)+'</span>':'')+(p.is_oa?'<span class="tag oa">Open access</span>':'')+(p.is_preprint?'<span class="tag" title="Shared before peer review">Preprint (not peer reviewed)</span>':'')+'<span>'+esc(p.venue)+' · '+esc(ago(p.published))+'</span></div>'+
       '<h3><a href="'+esc(p.url)+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+hl(p.title,words)+'</a></h3><div class="au">'+esc(au(p))+'</div><p class="ab">'+hl(snip(p.abstract),words)+'</p></article>').join("")+'</div>';
   }else{
-    const n=Math.min(list.length,4),first=raw("inc")[0];
+    const n=Math.min(list.length,4),first=raw("inc")[0]||(S.au[0]||{}).name||"";
     const when=S.freq==="Instant"?"New paper":S.freq==="Daily"?"Your daily digest":"Your weekly digest";
     out.innerHTML='<div class="mail"><div class="mh">From {{BRAND_JS}}<b>'+when+': '+data.count+' new '+(data.count===1?"paper":"papers")+' for “'+esc(first)+'”</b></div><div class="mb"><p class="intro">Here’s what’s new for your alert.</p>'+
-      list.slice(0,n).map(p=>'<div class="mi"><a href="#" onclick="return false">'+esc(p.title)+'</a><div class="au" style="margin:2px 0 0">'+esc(au(p))+' · '+esc(p.venue)+(p.is_oa?' · Open access':'')+'</div><p class="ab">'+hl(snip(p.abstract,220),words)+'</p><div class="fb">More like this · Not relevant</div></div>').join("")+
+      list.slice(0,n).map(p=>'<div class="mi"><a href="#" onclick="return false">'+esc(p.title)+'</a><div class="au" style="margin:2px 0 0">'+esc(au(p))+' · '+esc(p.venue)+(p.is_oa?' · Open access':'')+'</div><p class="ab">'+hl(snip(p.abstract,220),words)+'</p><div class="fb">Good match · Poor match · Save</div></div>').join("")+
       (data.count>n?'<div class="mi"><span class="au">+ '+(data.count-n)+' more in your full digest</span></div>':'')+
       '</div><div class="mf">Edit this alert · Pause · Unsubscribe in one click</div></div>';
   }
@@ -374,17 +429,17 @@ function render(){
 
 $("go").onclick=async()=>{
   const m=$("mail").value.trim(),err=$("err"),inc=raw("inc"),btn=$("go");
-  if(!inc.length){err.textContent="Add at least one topic to follow.";return}
+  if(!hasQuery()){err.textContent="Add a topic, or pick an author to follow.";return}
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(m)){err.textContent="Enter a valid email address, like you@university.ac.uk.";return}
   const cf=conflict();if(cf){err.textContent=cf;return}
   err.textContent="";btn.disabled=true;btn.textContent="Sending…";
   try{
     const r=await fetch(API+"/api/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({email:m,alert:{include:inc,exclude:raw("exc"),sources:sources(),oa_only:$("oa").checked,
+      body:JSON.stringify({email:m,alert:{include:inc,exclude:raw("exc"),authors:S.au,sources:sources(),oa_only:$("oa").checked,
         preprints:$("pre").checked,frequency:S.freq.toLowerCase()}})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok){err.textContent=j.error||"Something went wrong. Please try again.";return}
-    $("donemsg").textContent="We’ve sent a confirmation link to "+m+". Click it to start your "+S.freq.toLowerCase()+" alert for “"+inc.join("”, “")+"”.";
+    $("donemsg").textContent="We’ve sent a confirmation link to "+m+". Click it to start your "+S.freq.toLowerCase()+" alert for “"+[...inc,...S.au.map(a=>a.name)].join("”, “")+"”.";
     const dh=$("devhint");
     if(/^(localhost|127\.0\.0\.1)$/.test(new URL(API||location.href,location.href).hostname)){
       dh.innerHTML='Testing locally? Your email was saved, not sent. <a href="'+API+'/dev/outbox" target="_blank" rel="noopener">Open the dev outbox</a> to find it.';dh.hidden=false}

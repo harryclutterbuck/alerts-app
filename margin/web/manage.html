@@ -52,6 +52,13 @@ h1{font:400 clamp(30px,4.4vw,46px)/1.08 var(--serif);letter-spacing:-.02em;margi
 .box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 .box input{flex:1;min-width:130px;border:0;background:transparent;font:inherit;color:var(--ink);padding:5px 4px;outline:none}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--soft);color:var(--ink);border-radius:7px;padding:4px 6px 4px 10px;font-weight:500;font-size:14px}
+.chip.person i{font:600 10.5px/1 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:4px;padding:3px 5px;font-style:normal}
+.aulist{position:absolute;z-index:20;left:0;right:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(16,24,40,.14);overflow:hidden;margin-top:4px}
+.aulist .hd{padding:7px 12px;font:600 11px var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.aulist button{all:unset;box-sizing:border-box;display:block;width:100%;padding:8px 12px;cursor:pointer}
+.aulist button b{display:block;font-weight:600;font-size:14px}
+.aulist button span{display:block;font-size:12.5px;color:var(--mute)}
+.aulist button:hover,.aulist button[aria-selected=true]{background:var(--soft)}
 .chip.x{background:transparent;border:1px solid var(--bad);color:var(--bad);text-decoration:line-through}
 .chip button{all:unset;cursor:pointer;width:18px;height:18px;line-height:18px;text-align:center;border-radius:5px;color:var(--mute)}
 .chip button:hover{background:var(--line)}
@@ -185,6 +192,7 @@ function summary(a){
   const f=a.frequency==="instant"?"Instant":a.frequency==="daily"?"Daily":"Weekly";
   const pubs=PUB.filter(x=>a.sources.includes(x)),pre=a.preprints&&PRE.some(x=>a.sources.includes(x));
   let t=f+" · "+(pubs.length===PUB.length&&pre?"all sources":list([...pubs.map(x=>SRC[x]),...(pre?["preprint servers"]:[])],"and")||"no sources");
+  if((a.authors||[]).length)t+=" · following "+list(a.authors.map(x=>x.name),"and");
   if(a.exclude.length)t+=" · leaving out "+list(a.exclude.map(q),"and");
   if(a.oa_only)t+=" · open access only";
   if(!a.preprints)t+=" · no preprints";
@@ -229,7 +237,7 @@ function confirmRow(t,k){return'<span style="display:inline-flex;gap:8px;align-i
 function card(a){
   const open=EDIT===a.id;
   const pend=a.status==="pending";
-  return'<section class="card al'+(a.status==="paused"?" paused":"")+'" data-id="'+a.id+'"><div class="ah"><h2 class="at">'+esc(a.include.map(q).join(", "))+'</h2>'+badge(a)+'</div>'
+  return'<section class="card al'+(a.status==="paused"?" paused":"")+'" data-id="'+a.id+'"><div class="ah"><h2 class="at">'+esc([...a.include.map(q),...(a.authors||[]).map(x=>"By "+x.name)].join(", "))+'</h2>'+badge(a)+'</div>'
    +'<p class="as">'+esc(summary(a))+'</p>'
    +(pend?'<p class="as" style="margin-top:-6px">Open the confirmation email we sent to start this alert.</p>':'')
    +'<div class="acts">'
@@ -272,11 +280,37 @@ async function act(a,id,btn){
 }
 
 // ---------- inline editor ----------
-function tagInput(host,arr,placeholder,kind,onchange){
+function tagInput(host,arr,placeholder,kind,onchange,people){
   host.innerHTML='<input placeholder="'+esc(placeholder)+'" autocomplete="off" aria-label="'+esc(placeholder)+'">';
   const inp=host.querySelector("input");
+  let dd=null,res=[],sel=-1,at=0,aseq=0;
+  if(people){                                   // topics box only: followed authors, with a picker under the box
+    host.parentElement.style.position="relative";
+    host.insertAdjacentHTML("afterend",'<div class="aulist" role="listbox" aria-label="Authors" hidden></div>');
+    dd=host.nextElementSibling;
+    dd.addEventListener("mousedown",e=>e.preventDefault());
+    dd.addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(b)pick(+b.dataset.i)});
+  }
+  const closeDd=()=>{res=[];sel=-1;if(dd){dd.hidden=true;dd.innerHTML=""}};
+  const showDd=()=>{
+    if(!res.length)return closeDd();
+    dd.innerHTML='<div class="hd">Authors: pick one to follow their new papers</div>'+res.map((a,i)=>
+      '<button type="button" role="option" data-i="'+i+'" aria-selected="'+(i===sel)+'"><b>'+esc(a.name)+'</b><span>'+esc([a.hint,a.works.toLocaleString()+(a.works===1?" paper":" papers")].filter(Boolean).join(" · "))+'</span></button>').join("");
+    dd.hidden=false;
+  };
+  const pick=i=>{
+    const a=res[i];if(!a)return;
+    if(!people.some(x=>x.id===a.id))people.push({id:a.id,name:a.name,hint:a.hint});
+    inp.value="";closeDd();draw();onchange();inp.focus();
+  };
   const draw=()=>{
     host.querySelectorAll(".chip").forEach(c=>c.remove());
+    (people||[]).forEach((p,i)=>{
+      const c=document.createElement("span");c.className="chip person";c.title=p.hint||"";
+      c.innerHTML="<i>Author</i>"+esc(p.name)+'<button type="button" aria-label="Stop following '+esc(p.name)+'">×</button>';
+      c.querySelector("button").onclick=e=>{e.stopPropagation();people.splice(i,1);draw();onchange()};
+      host.insertBefore(c,inp);
+    });
     arr.forEach((t,i)=>{
       const c=document.createElement("span");c.className="chip"+(kind==="exc"?" x":"");
       c.innerHTML=esc(t)+'<button type="button" aria-label="Remove '+esc(t)+'">×</button>';
@@ -286,11 +320,30 @@ function tagInput(host,arr,placeholder,kind,onchange){
   };
   const add=v=>{v=v.trim().replace(/,$/,"");if(v&&!arr.some(x=>clean(x)===clean(v))){arr.push(v);draw();onchange()}};
   inp.addEventListener("keydown",e=>{
-    if(e.key==="Enter"||e.key===","){e.preventDefault();add(inp.value);inp.value=""}
-    else if(e.key==="Backspace"&&!inp.value&&arr.length){arr.pop();draw();onchange()}
+    if(people&&res.length&&(e.key==="ArrowDown"||e.key==="ArrowUp")){
+      e.preventDefault();sel=(sel+(e.key==="ArrowDown"?1:-1)+res.length+1)%(res.length+1);if(sel===res.length)sel=-1;showDd();return}
+    if(people&&e.key==="Escape"){closeDd();return}
+    if(people&&e.key==="Enter"&&sel>=0){e.preventDefault();pick(sel);return}
+    if(e.key==="Enter"||e.key===","){e.preventDefault();add(inp.value);inp.value="";closeDd()}
+    else if(e.key==="Backspace"&&!inp.value){
+      if(arr.length){arr.pop();draw();onchange()}
+      else if(people&&people.length){people.pop();draw();onchange()}}
   });
-  inp.addEventListener("blur",()=>{if(inp.value.trim()){add(inp.value);inp.value=""}});
-  inp.addEventListener("input",onchange);
+  inp.addEventListener("blur",()=>{closeDd();if(inp.value.trim()){add(inp.value);inp.value=""}});
+  inp.addEventListener("input",()=>{
+    onchange();
+    if(!people)return;
+    clearTimeout(at);const t=inp.value.trim();
+    if(t.length<3||/[()"“”]/.test(t)||/\b(and|or)\b/i.test(t))return closeDd();
+    at=setTimeout(async()=>{
+      const my=++aseq;
+      try{
+        const j=await(await fetch(API+"/api/authors?q="+encodeURIComponent(t))).json();
+        if(my!==aseq||inp.value.trim()!==t)return;
+        res=(j.results||[]).filter(a=>!people.some(x=>x.id===a.id));sel=-1;showDd();
+      }catch(e){closeDd()}
+    },300);
+  });
   host.onclick=()=>inp.focus();
   draw();
   return{pending:()=>{const v=inp.value.trim();return v&&!arr.some(x=>clean(x)===clean(v))?[...arr,v]:[...arr]}};
@@ -298,11 +351,11 @@ function tagInput(host,arr,placeholder,kind,onchange){
 
 function mountEditor(id){
   const a=STATE.alerts.find(x=>x.id===id),host=$("ed"+id);if(!a||!host)return;
-  const D={include:[...a.include],exclude:[...a.exclude],sources:new Set(PUB.filter(x=>a.sources.includes(x))),oa:a.oa_only,pre:a.preprints&&PRE.some(x=>a.sources.includes(x)),freq:a.frequency};
+  const D={include:[...a.include],authors:[...(a.authors||[])],exclude:[...a.exclude],sources:new Set(PUB.filter(x=>a.sources.includes(x))),oa:a.oa_only,pre:a.preprints&&PRE.some(x=>a.sources.includes(x)),freq:a.frequency};
   const outSources=()=>[...D.sources,...PRE];   // preprint servers are always listed; the preprints switch decides whether they count
   host.hidden=false;
   host.innerHTML=
-   '<div class="field tight"><label>Topics to follow</label><p class="sub">Use quotes for an exact phrase, and AND / OR to combine words, e.g. (cancer OR tumour) AND immunotherapy.</p><div class="box" id="ei'+id+'"></div></div>'
+   '<div class="field tight"><label>Topics or authors to follow</label><p class="sub">Use quotes for an exact phrase, and AND / OR to combine words, e.g. (cancer OR tumour) AND immunotherapy. Start typing a name to follow an author.</p><div class="box" id="ei'+id+'"></div></div>'
   +'<div class="field tight"><label>Leave out</label><p class="sub">Papers containing these terms are skipped.</p><div class="box" id="ee'+id+'"></div></div>'
   +'<div class="field tight"><span class="lab">Where to look</span>'
   +'<div class="grp"><span class="grplab">Published papers</span><div class="opts">'
@@ -317,7 +370,7 @@ function mountEditor(id){
   +'<div class="acts"><button class="btn" id="sv'+id+'" type="button">Save changes</button><button class="b2" id="cn'+id+'" type="button">Cancel</button></div>';
 
   let timer=0,seq=0;
-  const ti=tagInput($("ei"+id),D.include,"Add a topic","inc",changed);
+  const ti=tagInput($("ei"+id),D.include,"Pick an author, or add a topic","inc",changed,D.authors);
   const te=tagInput($("ee"+id),D.exclude,"Add a term to skip","exc",changed);
   const conflictMsg=()=>{
     if(!D.sources.size&&!D.pre)return"Nothing is selected to search. Tick a published-papers source or include preprints.";
@@ -327,12 +380,12 @@ function mountEditor(id){
     clearTimeout(timer);
     const c=conflictMsg(),inc=ti.pending();
     $("er"+id).textContent=c||"";
-    if(!inc.length||c){$("pv"+id).textContent="";return}
+    if((!inc.length&&!D.authors.length)||c){$("pv"+id).textContent="";return}
     timer=setTimeout(async()=>{
       const my=++seq;
       try{
         const r=await fetch(API+"/api/preview",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({include:inc,exclude:te.pending(),sources:outSources(),oa_only:D.oa,preprints:D.pre})});
+          body:JSON.stringify({include:inc,authors:D.authors,exclude:te.pending(),sources:outSources(),oa_only:D.oa,preprints:D.pre})});
         const j=await r.json();if(my!==seq)return;
         $("pv"+id).innerHTML=r.ok?'With these settings, <b>'+j.count.toLocaleString()+(j.capped?'+':'')+'</b> '+(j.count===1?"paper":"papers")+' matched in the last 30 days.':"";
       }catch(e){}
@@ -345,10 +398,10 @@ function mountEditor(id){
   $("cn"+id).onclick=()=>{EDIT=null;render()};
   $("sv"+id).onclick=async()=>{
     const inc=ti.pending(),exc=te.pending(),c=conflictMsg();
-    if(!inc.length){$("er"+id).textContent="Add at least one topic to follow.";return}
+    if(!inc.length&&!D.authors.length){$("er"+id).textContent="Add a topic, or pick an author to follow.";return}
     if(c){$("er"+id).textContent=c;return}
     const btn=$("sv"+id);btn.disabled=true;btn.textContent="Saving…";
-    const r=await call("PATCH","/api/manage/alerts/"+id,{include:inc,exclude:exc,sources:outSources(),oa_only:D.oa,preprints:D.pre,frequency:D.freq});
+    const r=await call("PATCH","/api/manage/alerts/"+id,{include:inc,authors:D.authors,exclude:exc,sources:outSources(),oa_only:D.oa,preprints:D.pre,frequency:D.freq});
     if(!r.ok){$("er"+id).textContent=r.j?.error||"Couldn’t save. Please try again.";btn.disabled=false;btn.textContent="Save changes";return}
     Object.assign(a,r.j);EDIT=null;render();toast("Changes saved.");
   };
