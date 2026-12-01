@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import tempfile
 import unittest
@@ -634,7 +635,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Include preprints from all preprint servers", manage)
         self.assertIn("What’s a preprint?", manage)
         self.assertIn("AND is applied before OR", home)
-        self.assertIn("Press Enter after each topic.", home)
+        self.assertIn("Press Enter after each topic, or pick an author from the list.", home)
         self.assertIn("junk or spam folder", home)
         from email.utils import parseaddr
         self.assertIn(parseaddr(self.cfg.from_addr)[1], home.split("junk or spam folder")[1][:200])
@@ -1001,6 +1002,190 @@ class PipelineTests(unittest.TestCase):
         privacy = self.client.get("/privacy").data.decode()
         self.assertIn("The papers you save", privacy)
         self.assertIn("saved them", privacy)
+
+    # ---- following authors ----
+    JANE = {"id": "A5000001", "name": "Jane A. Smith", "hint": "University of Bath, UK"}
+
+    def _follow(self, authors=None, include=(), **extra):
+        """A confirmed, active alert that follows authors; returns its id."""
+        self.subscribe(include=list(include), exclude=[], authors=authors if authors is not None else [self.JANE], **extra)
+        self.confirm_last()
+        return self.conn.execute("SELECT id FROM alerts ORDER BY id DESC").fetchone()[0]
+
+    def _paper(self, i, **kw):
+        base = dict(PAPERS[0], source_id=f"AU{i}", doi=f"10.1000/au.{i}", title=f"Unrelated paper number {i}", abstract="Nothing about the topic.")
+        db.upsert_paper(self.conn, dict(base, **kw))
+        self.conn.commit()
+
+    def test_author_names_are_compared_loosely_but_not_carelessly(self):
+        from margin import people
+        p = people.parse
+        self.assertEqual(p("Jane A. Smith"), ("smith", "ja"))
+        self.assertEqual(p("Smith JA"), ("smith", "ja"))
+        self.assertEqual(p("Smith, Jane"), ("smith", "j"))
+        self.assertEqual(p("Zoë Müller-Ng"), ("mullerng", "z"))
+        self.assertEqual(p("Jean-Pierre van der Berg"), ("berg", "jp"))
+        self.assertEqual(p("van der Berg JP"), ("berg", "jp"))
+        self.assertIsNone(p("Madonna"))
+        self.assertIsNone(p(""))
+        ok = people.same_person_maybe
+        self.assertTrue(ok(p("Jane A. Smith"), p("Smith J")))
+        self.assertTrue(ok(p("Jane A. Smith"), p("Smith JA")))
+        self.assertFalse(ok(p("Jane A. Smith"), p("Smith JB")))       # a different middle initial is a different person
+        self.assertFalse(ok(p("Jane A. Smith"), p("Smith K")))
+        self.assertFalse(ok(p("Jane A. Smith"), p("Smyth J")))
+
+    def test_openalex_gives_author_ids_and_author_search_is_parsed(self):
+        from margin.sources import openalex
+        w = {"id": "https://openalex.org/W1", "display_name": "T", "publication_date": "2026-01-01", "type": "article",
+             "authorships": [{"author": {"id": "https://openalex.org/A5000001", "display_name": "Jane A. Smith"}},
+                             {"author": {"id": None, "display_name": "No Id"}}]}
+        got = openalex.normalise(w)
+        self.assertEqual(got["author_ids"], ["A5000001"])
+        self.assertEqual(got["authors"], ["Jane A. Smith", "No Id"])
+        seen = {}
+        def fake(url, params=None, **kw):
+            seen.update(url=url, params=params)
+            return json.dumps({"results": [{"id": "https://openalex.org/A5000001", "display_name": "Jane A. Smith", "hint": "Bath, UK", "works_count": 42},
+                                           {"id": "https://openalex.org/I123", "display_name": "An institution"}, {"id": "bad"}]}).encode()
+        out = openalex.search_authors("jane smith", "me@x.org", "KEY", http=fake)
+        self.assertEqual(out, [{"id": "A5000001", "name": "Jane A. Smith", "hint": "Bath, UK", "works": 42}])
+        self.assertTrue(seen["url"].endswith("/autocomplete/authors"))
+        self.assertEqual((seen["params"]["q"], seen["params"]["api_key"]), ("jane smith", "KEY"))
+
+    def test_an_exact_author_match_arrives_even_with_no_topic_and_is_labelled(self):
+        aid = self._follow()
+        self._paper(1, author_ids=["A5000001", "A9"], authors=["Jane A. Smith", "Bo Li"])
+        self._paper(2, author_ids=["A777"], authors=["Someone Else"])
+        self.assertEqual(db.run_matching(self.conn), 1)
+        row = self.conn.execute("SELECT * FROM matches").fetchone()
+        self.assertEqual((row["alert_id"], row["score"], row["via"]), (aid, db.AUTHOR_SCORE, "id:Jane A. Smith"))
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        self.assertIn("By Jane A. Smith", self.mailer.sent[-1]["html"])
+        self.assertNotIn("Possible match", self.mailer.sent[-1]["html"])
+
+    def test_without_ids_the_name_is_a_possible_match_and_with_ids_it_is_not_used(self):
+        self._follow()
+        self._paper(1, authors=["Smith J", "Bo Li"])                                    # no IDs (e.g. PubMed): name fallback
+        self._paper(2, authors=["Smith J"], author_ids=["A999"])                         # has IDs, none is Jane: the name is ignored
+        self._paper(3, authors=["Smith K"])                                              # different initial
+        self.assertEqual(db.run_matching(self.conn), 1)
+        self.assertEqual(self.conn.execute("SELECT via FROM matches").fetchone()[0], "name:Jane A. Smith")
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        self.assertIn("Possible match: by Jane A. Smith", self.mailer.sent[-1]["html"])
+
+    def test_author_matches_obey_filters_but_not_leave_out_words(self):
+        self._follow(include=[], sources=["pubmed"])                                     # only PubMed papers wanted
+        self._paper(1, author_ids=["A5000001"], source="openalex")                       # wrong source: skipped
+        self._paper(2, author_ids=["A5000001"], source="pubmed")
+        self.assertEqual(db.run_matching(self.conn), 1)
+        self.conn.execute("DELETE FROM matches"); self.conn.execute("UPDATE alerts SET exclude='[\"unrelated\"]', sources='[]'")
+        self.conn.execute("UPDATE state SET value='0' WHERE key='matcher_last_paper_id'"); self.conn.commit()
+        self.assertEqual(db.run_matching(self.conn), 2)                                  # "unrelated" is in both titles; authors still arrive
+
+    def test_a_paper_matching_topic_and_author_is_one_match_with_the_author_label(self):
+        self._follow(include=["crispr"])
+        self._paper(1, title="A CRISPR paper", abstract="CRISPR editing", author_ids=["A5000001"])
+        self.assertEqual(db.run_matching(self.conn), 1)
+        row = self.conn.execute("SELECT score, via FROM matches").fetchone()
+        self.assertEqual(row["via"], "id:Jane A. Smith")
+        self.assertNotEqual(row["score"], db.AUTHOR_SCORE)                               # the topic score is kept
+
+    def test_alerts_follow_only_papers_that_arrive_after_they_start(self):
+        self._paper(1, author_ids=["A5000001"])
+        self.conn.execute("UPDATE papers SET ingested_at='2000-01-01T00:00:00'"); self.conn.commit()
+        self._follow()
+        self.assertEqual(db.run_matching(self.conn), 0)
+
+    def test_signing_up_to_follow_an_author_and_the_rules_around_it(self):
+        r = self.client.post("/api/subscribe", json={"email": "a@b.co", "alert": {"include": [], "authors": []}})
+        self.assertEqual(r.status_code, 400)                                             # needs a topic or an author
+        bad = self.client.post("/api/subscribe", json={"email": "a@b.co", "alert": {"include": [], "authors": [{"id": "../x", "name": "Eve"}]}})
+        self.assertEqual(bad.status_code, 400)
+        many = [{"id": f"A{1000 + i}", "name": f"P {i}"} for i in range(11)]
+        self.assertEqual(self.client.post("/api/subscribe", json={"email": "a@b.co", "alert": {"include": [], "authors": many}}).status_code, 400)
+        aid = self._follow(authors=[self.JANE, self.JANE])                               # duplicates collapse
+        row = self.conn.execute("SELECT name, authors FROM alerts WHERE id=?", (aid,)).fetchone()
+        self.assertEqual(row["name"], "By Jane A. Smith")
+        self.assertEqual(len(json.loads(row["authors"])), 1)
+
+    def test_editing_authors_in_manage_and_the_alert_must_keep_something_to_follow(self):
+        import re
+        aid = self._follow(include=["crispr"])
+        token = re.search(r"/manage\?t=([^\"&]+)", digest.confirm_email and self._manage_link())
+        h = {"Authorization": "Bearer " + token.group(1)}
+        got = self.client.get("/api/manage", headers=h).get_json()["alerts"][0]
+        self.assertEqual(got["authors"][0]["id"], "A5000001")
+        url = f"/api/manage/alerts/{aid}"
+        self.assertEqual(self.client.patch(url, json={"authors": []}, headers=h).status_code, 200)       # topics remain
+        self.assertEqual(self.client.patch(url, json={"include": []}, headers=h).status_code, 400)       # nothing left to follow
+        out = self.client.patch(url, json={"include": [], "authors": [self.JANE]}, headers=h).get_json()
+        self.assertEqual((out["include"], out["name"]), ([], "By Jane A. Smith"))
+
+    def _manage_link(self):
+        from margin.digest import link
+        return f"/manage?t={link(self.cfg, 'manage', s=1)}"
+
+    def test_author_search_endpoint_validates_caches_and_degrades(self):
+        import margin.api as api
+        calls = []
+        def fake(q, mailto, key):
+            calls.append(q)
+            return [{"id": "A5000001", "name": "Jane A. Smith", "hint": "Bath", "works": 3}]
+        real = api.search_authors
+        api.search_authors = fake
+        try:
+            self.assertEqual(self.client.get("/api/authors?q=ja").get_json()["results"], [])        # too short: no OpenAlex call
+            self.assertEqual(calls, [])
+            first = self.client.get("/api/authors?q=Jane%20Smith").get_json()
+            self.client.get("/api/authors?q=jane%20smith")
+            self.assertEqual(first["results"][0]["id"], "A5000001")
+            self.assertEqual(len(calls), 1)                                                          # the repeat came from the cache
+            def boom(*a):
+                raise OSError("down")
+            api.search_authors = boom
+            r = self.client.get("/api/authors?q=someone%20new")
+            self.assertEqual((r.status_code, r.get_json()["results"], r.get_json()["unavailable"]), (200, [], True))
+        finally:
+            api.search_authors = real
+
+    def test_preview_includes_papers_by_followed_authors(self):
+        self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
+        self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
+        r = self.client.post("/api/preview", json={"include": [], "authors": [self.JANE]}).get_json()
+        self.assertEqual(r["count"], 1)
+        self.assertEqual(r["papers"][0]["by"], "Jane A. Smith")
+
+    def test_the_same_paper_seen_later_by_openalex_gains_its_author_ids(self):
+        pubmed = dict(PAPERS[0], source="pubmed", source_id="P1", doi="10.1000/m.1")
+        oa = dict(PAPERS[0], source="openalex", source_id="W1", doi="10.1000/M.1", author_ids=["A5000001"])
+        pid, _ = db.upsert_paper(self.conn, pubmed)
+        db.upsert_paper(self.conn, oa)
+        self.assertEqual(self.conn.execute("SELECT author_ids FROM papers WHERE id=?", (pid,)).fetchone()[0], '["A5000001"]')
+
+    def test_older_databases_gain_the_author_columns(self):
+        import sqlite3
+        path = os.path.join(self.tmp.name, "older.db")
+        c = sqlite3.connect(path)
+        c.executescript("CREATE TABLE subscribers(id INTEGER PRIMARY KEY, email TEXT, created_at TEXT, confirmed_at TEXT, consent_text TEXT, unsubscribed_at TEXT);"
+                        "CREATE TABLE papers(id INTEGER PRIMARY KEY, doi TEXT, source TEXT, source_id TEXT, title TEXT, abstract TEXT, authors TEXT, venue TEXT, published TEXT, url TEXT, is_oa INT, is_preprint INT, ingested_at TEXT);"
+                        "CREATE TABLE alerts(id INTEGER PRIMARY KEY, subscriber_id INT, name TEXT, include TEXT, exclude TEXT, sources TEXT, oa_only INT, preprints INT, frequency TEXT, status TEXT, created_at TEXT, activated_at TEXT, last_sent_at TEXT);"
+                        "CREATE TABLE matches(alert_id INT, paper_id INT, score INT, created_at TEXT, sent_at TEXT, PRIMARY KEY(alert_id, paper_id));")
+        c.commit(); c.close()
+        conn = db.connect(path)
+        for table, col in (("papers", "author_ids"), ("alerts", "authors"), ("matches", "via"), ("subscribers", "ads_off")):
+            self.assertIn(col, {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")})
+        conn.close()
+
+    def test_the_sign_up_and_manage_pages_offer_author_search(self):
+        for path in ("/", "/manage"):
+            page = self.client.get(path).data.decode()
+            self.assertIn("/api/authors?q=", page)
+            self.assertIn("Stop following", page)
+        self.assertIn("Pick an author, or search a topic / keyword", self.client.get("/").data.decode())
+
+    def test_default_emails_show_at_most_ten_papers_per_alert(self):
+        self.assertEqual(self.cfg.max_per_alert, 10)
 
 if __name__ == "__main__":
     unittest.main()
