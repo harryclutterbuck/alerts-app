@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS matches(
   PRIMARY KEY(alert_id, paper_id)
 );
 CREATE INDEX IF NOT EXISTS matches_pending ON matches(alert_id) WHERE sent_at IS NULL;
+CREATE TABLE IF NOT EXISTS saved(
+  subscriber_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
+  paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(subscriber_id, paper_id)
+);
 CREATE TABLE IF NOT EXISTS feedback(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   alert_id INTEGER NOT NULL, paper_id INTEGER NOT NULL,
@@ -257,9 +263,9 @@ def cleanup(conn, retention_days=120, signup_days=7, now=None) -> dict:
     stale_signups = iso(now - timedelta(days=signup_days))
     old_papers = (now - timedelta(days=retention_days)).date().isoformat()
     a = conn.execute("DELETE FROM subscribers WHERE confirmed_at IS NULL AND created_at < ?", (stale_signups,)).rowcount
-    # Papers someone gave feedback on stay: they are what the ranking learns from.
-    p = conn.execute("""DELETE FROM papers WHERE published < ? AND id NOT IN (SELECT paper_id FROM feedback)""",
-                     (old_papers,)).rowcount
+    # Papers someone gave feedback on stay (the ranking learns from them), and so do papers someone saved.
+    p = conn.execute("""DELETE FROM papers WHERE published < ? AND id NOT IN (SELECT paper_id FROM feedback)
+                         AND id NOT IN (SELECT paper_id FROM saved)""", (old_papers,)).rowcount
     conn.commit()
     return {"unconfirmed_signups_removed": a, "old_papers_removed": p}
 
@@ -268,7 +274,7 @@ def backup(conn, directory: str, keep: int = 14, now=None) -> str:
     """Snapshot of everything that can't be re-created: subscribers, alerts, queued matches and feedback.
 
     Papers are public and re-downloadable, and they are ~99% of the file (about 2 GB at launch volume), so the
-    snapshot keeps only the papers people gave feedback on. A restore brings back every person and alert;
+    snapshot keeps only the papers people gave feedback on or saved. A restore brings back every person and alert;
     the next ingest refills the papers. Safe to run while the app is live."""
     import os
     now = now or now_dt()
@@ -277,7 +283,7 @@ def backup(conn, directory: str, keep: int = 14, now=None) -> str:
     dest = sqlite3.connect(path)
     with dest:
         conn.backup(dest)
-    dest.execute("DELETE FROM papers WHERE id NOT IN (SELECT paper_id FROM feedback)")
+    dest.execute("DELETE FROM papers WHERE id NOT IN (SELECT paper_id FROM feedback) AND id NOT IN (SELECT paper_id FROM saved)")
     dest.execute("DELETE FROM matches WHERE paper_id NOT IN (SELECT id FROM papers)")
     dest.execute("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')")
     dest.commit()

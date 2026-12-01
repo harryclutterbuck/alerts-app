@@ -5,12 +5,17 @@ POST   /api/subscribe               create a pending alert and email a confirmat
 GET    /confirm/<token>             double opt-in: activates the alert
 GET    /unsubscribe/<token>         confirmation page (prevents link scanners unsubscribing people)
 POST   /unsubscribe/<token>         one-click unsubscribe (RFC 8058)
-GET    /f/<token>                   "more like this" / "not relevant" from the email
+GET    /f/<token>                   "good match" / "poor match" from the email
+GET    /all/<token>                 every paper in one alert's email (the "See all N papers" link)
+GET    /s/<token>                   save a paper from an email
+GET    /saved/<token>               the saved-papers list; POST removes one; ?format=ris or csv exports
 GET    /api/manage                  list alerts           (Authorization: Bearer <manage token>)
 PATCH  /api/manage/alerts/<id>      edit or pause an alert
 DELETE /api/manage/alerts/<id>      delete an alert
 """
+import csv
 import html as H
+import io
 import json
 import os
 import re
@@ -25,7 +30,7 @@ from flask import Flask, Response, g, jsonify, request, send_from_directory
 
 from . import db, tokens
 from .config import Config
-from .digest import confirm_email, link, when_text
+from .digest import byline, confirm_email, link, tag_line, when_text
 from .mailer import make_mailer
 from .matcher import AlertSpec
 
@@ -115,6 +120,81 @@ def render_simple_page(brand, title, body, tick=False, header=None):
         f'<a class="logo" href="/"><i></i>{h}</a>'
         f'<main class="card">{"<div class=tick aria-hidden=true>✓</div>" if tick else ""}<h1>{H.escape(title)}</h1>{body}</main>'
         '</div></body></html>', mimetype="text/html")
+
+
+_LIST_CSS = """
+.wrap.wide{max-width:720px}
+.hd{font:400 clamp(24px,5vw,31px)/1.15 var(--serif);letter-spacing:-.01em;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 20px}
+.paper{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 12px}
+.paper h2{font:600 18px/1.3 var(--serif);margin:0}
+.paper h2 a{color:var(--accent);text-decoration:none}
+.paper h2 a:hover{text-decoration:underline}
+.meta{font-size:12.5px;color:var(--mute);margin:3px 0 8px}
+.paper details summary{cursor:pointer;color:var(--accent);font-size:13.5px}
+.paper details p{margin:8px 0 0;max-width:none;font-size:14px;color:var(--ink)}
+.acts{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:13px}
+.acts a,.acts button{color:var(--accent);background:none;border:0;padding:0;font:inherit;cursor:pointer;text-decoration:none}
+.acts .quiet,.acts a.quiet{color:var(--mute)}
+.acts form{display:inline;margin:0}
+.tools{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13.5px;margin:0 0 16px}
+.empty{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:28px 22px;text-align:center;color:var(--mute)}
+"""
+
+
+def render_list_page(brand, title, lead, items, header=None, tools=""):
+    """A wider page for lists of papers (the 'see all' page and the saved-papers list)."""
+    b, h = H.escape(brand), H.escape(header or brand)
+    return Response(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        f'<meta name="robots" content="noindex"><title>{H.escape(title)} · {b}</title>'
+        '<link rel="preconnect" href="https://fonts.googleapis.com">'
+        '<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">'
+        f'<style>{_PAGE_CSS}{_LIST_CSS}</style></head><body><div class="wrap wide">'
+        f'<a class="logo" href="/"><i></i>{h}</a><h1 class="hd">{H.escape(title)}</h1><p class="lead">{lead}</p>'
+        f'{"<div class=tools>" + tools + "</div>" if tools else ""}{items}'
+        '</div></body></html>', mimetype="text/html")
+
+
+def paper_card(p, actions):
+    """One paper as a card: title link, byline, collapsed abstract, then a row of actions (already-built HTML)."""
+    abstract = (f'<details><summary>Abstract</summary><p>{H.escape(p["abstract"])}</p></details>' if p["abstract"] else "")
+    return (f'<article class="paper"><h2><a href="{H.escape(p["url"] or "#")}" rel="noopener">{H.escape(p["title"])}</a></h2>'
+            f'<div class="meta">{H.escape(byline(p))}<br>{H.escape(tag_line(p))}</div>{abstract}<div class="acts">{actions}</div></article>')
+
+
+def _csv_cell(v):
+    v = " ".join(str(v or "").split())
+    return "'" + v if v[:1] in ("=", "+", "-", "@") else v          # stops spreadsheets running a title as a formula
+
+
+def export_ris(rows) -> str:
+    out = []
+    for p in rows:
+        out += ["TY  - " + ("UNPB" if p["is_preprint"] else "JOUR"), "TI  - " + " ".join(p["title"].split())]
+        out += ["AU  - " + " ".join(a.split()) for a in json.loads(p["authors"])]
+        if p["venue"]:
+            out.append("JO  - " + " ".join(p["venue"].split()))
+        out += ["PY  - " + p["published"][:4], "DA  - " + p["published"].replace("-", "/")]
+        if p["doi"]:
+            out.append("DO  - " + p["doi"])
+        if p["url"]:
+            out.append("UR  - " + p["url"])
+        if p["abstract"]:
+            out.append("AB  - " + " ".join(p["abstract"].split()))
+        out += ["ER  - ", ""]
+    return "\r\n".join(out)
+
+
+def export_csv(rows) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Title", "Authors", "Journal / server", "Published", "DOI", "Link", "Peer reviewed"])
+    for p in rows:
+        w.writerow([_csv_cell(p["title"]), _csv_cell("; ".join(json.loads(p["authors"]))), _csv_cell(p["venue"]), p["published"],
+                    _csv_cell(p["doi"]), _csv_cell(p["url"]), "No (preprint)" if p["is_preprint"] else "Yes"])
+    return buf.getvalue()
 
 
 _ADS_PRIVACY = (
@@ -349,6 +429,75 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         return page("Why am I seeing this?", explain + "<form method=post><input type=hidden name=off value=1>"
                     "<button class='btn'>Hide sponsored messages</button></form>")
 
+    def list_page(title, lead, items, tools=""):
+        return render_list_page(cfg.brand, title, lead, items, cfg.logo_text(), tools)
+
+    @app.get("/all/<token>")
+    def see_all(token):
+        p = tokens.verify(token, cfg.secret, "all")
+        c = conn()
+        alert = c.execute("SELECT * FROM alerts WHERE id=?", (p["a"],)).fetchone() if p else None
+        if not alert:
+            return page("This link has expired", "<p>Use the link in a more recent email.</p>"
+                        "<a class='btn' href='/'>Back to the home page</a>"), 400
+        rows = c.execute("""SELECT p.*, m.score FROM matches m JOIN papers p ON p.id=m.paper_id
+                            WHERE m.alert_id=? AND m.sent_at=? ORDER BY m.score DESC, p.published DESC LIMIT 300""",
+                         (alert["id"], p["b"])).fetchall()
+        title = f"All papers for “{alert['name']}”"
+        if not rows:
+            return list_page(title, "These papers are no longer stored. Papers are kept for a limited time unless you save them.", "")
+        cards = []
+        for r in rows:
+            fb = lambda v: f"/f/{link(cfg, 'fb', a=alert['id'], p=r['id'], v=v)}"
+            cards.append(paper_card(r, f'<a href="{fb("up")}">Good match</a><a class="quiet" href="{fb("down")}">Poor match</a>'
+                                       f'<a href="/s/{link(cfg, "save", s=alert["subscriber_id"], p=r["id"])}">Save</a>'))
+        saved = f"/saved/{link(cfg, 'saved', s=alert['subscriber_id'])}"
+        n = len(rows)
+        return list_page(title, f"{n} {'paper' if n == 1 else 'papers'} from one email, best matches first.", "".join(cards),
+                         f'<a href="{saved}">Your saved papers</a>')
+
+    @app.get("/s/<token>")
+    def save_paper(token):
+        p = tokens.verify(token, cfg.secret, "save")
+        c = conn()
+        ok = p and c.execute("SELECT 1 FROM subscribers WHERE id=?", (p["s"],)).fetchone() \
+            and c.execute("SELECT 1 FROM papers WHERE id=?", (p["p"],)).fetchone()
+        if not ok:
+            return page("This link has expired", "<p>The paper may no longer be stored. Use the link in a more recent email.</p>"), 400
+        c.execute("INSERT OR IGNORE INTO saved(subscriber_id, paper_id, created_at) VALUES(?,?,?)", (p["s"], p["p"], db.now_iso()))
+        c.commit()
+        saved = f"/saved/{link(cfg, 'saved', s=p['s'])}"
+        return page("Saved", "<p>This paper is in your saved list. You can find it, export it to a reference manager, or remove it there.</p>"
+                             f"<a class='btn' href='{H.escape(saved)}'>View saved papers</a>", tick=True)
+
+    @app.route("/saved/<token>", methods=["GET", "POST"])
+    def saved_list(token):
+        p = tokens.verify(token, cfg.secret, "saved")
+        c = conn()
+        if not p or not c.execute("SELECT 1 FROM subscribers WHERE id=?", (p["s"],)).fetchone():
+            return page("This link has expired", "<p>Use the link in a more recent email.</p>"), 400
+        if request.method == "POST":
+            try:
+                c.execute("DELETE FROM saved WHERE subscriber_id=? AND paper_id=?", (p["s"], int(request.form.get("p", ""))))
+                c.commit()
+            except ValueError:
+                pass
+            return Response(status=303, headers={"Location": f"/saved/{token}"})
+        rows = c.execute("""SELECT p.* FROM saved s JOIN papers p ON p.id=s.paper_id
+                            WHERE s.subscriber_id=? ORDER BY s.created_at DESC, p.id DESC""", (p["s"],)).fetchall()
+        fmt = request.args.get("format")
+        if fmt in ("ris", "csv"):
+            body, mime = (export_ris(rows), "application/x-research-info-systems") if fmt == "ris" else (export_csv(rows), "text/csv")
+            return Response(body, mimetype=mime, headers={"Content-Disposition": f"attachment; filename=saved-papers.{fmt}"})
+        if not rows:
+            return list_page("Saved papers", "Papers you save from your emails appear here.",
+                             "<div class='empty'>Nothing saved yet. Choose “Save” under a paper in any digest.</div>")
+        cards = [paper_card(r, f'<form method="post"><input type="hidden" name="p" value="{r["id"]}">'
+                               f'<button class="quiet" type="submit">Remove</button></form>') for r in rows]
+        n = len(rows)
+        return list_page("Saved papers", f"{n} saved. They are kept until you remove them.", "".join(cards),
+                         f'Export: <a href="?format=ris">RIS (Zotero, EndNote, Mendeley)</a><a href="?format=csv">CSV (Excel)</a>')
+
     @app.get("/f/<token>")
     def feedback(token):
         p = tokens.verify(token, cfg.secret, "fb")
@@ -387,7 +536,8 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         if not sub:
             return jsonify(error="Invalid or expired link"), 401
         rows = conn().execute("SELECT * FROM alerts WHERE subscriber_id=? ORDER BY id", (sub["id"],)).fetchall()
-        return jsonify(email=sub["email"], unsubscribed=bool(sub["unsubscribed_at"]), alerts=[alert_json(r) for r in rows])
+        return jsonify(email=sub["email"], unsubscribed=bool(sub["unsubscribed_at"]), alerts=[alert_json(r) for r in rows],
+                       saved_url=f"/saved/{link(cfg, 'saved', s=sub['id'])}")
 
     @app.post("/api/manage/unsubscribe")
     def manage_unsubscribe():

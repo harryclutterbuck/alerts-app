@@ -84,6 +84,16 @@ def confirm_email(cfg, name, freq, url):
     return subject, html, text
 
 
+def byline(p) -> str:
+    authors = json.loads(p["authors"])
+    return ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
+
+
+def tag_line(p) -> str:
+    return " · ".join(x for x in [p["venue"], p["published"], "Open access" if p["is_oa"] else "",
+                                  "Preprint (not peer reviewed)" if p["is_preprint"] else ""] if x)
+
+
 def _snippet(text, n=300):
     text = " ".join((text or "").split())
     return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
@@ -145,14 +155,16 @@ def _wants_ads(cfg, sub):
         return True
 
 
-def render(cfg: Config, sub, groups):
+def render(cfg: Config, sub, groups, batch=None):
     total = sum(len(p) + x for _, p, x in groups)
     first = groups[0][0]
     if len(groups) == 1:
         subject = f"{total} new {'paper' if total == 1 else 'papers'} for “{first['name']}”"
     else:
         subject = f"{total} new papers across your {len(groups)} alerts"
+    batch = batch or db.iso(db.now_dt())             # names this send; matches get this sent_at, so "see all" can find them again
     manage = f"{cfg.frontend_url}/manage?t={link(cfg, 'manage', s=sub['id'])}"
+    saved_url = f"{cfg.base_url}/saved/{link(cfg, 'saved', s=sub['id'])}"
     unsub = f"{cfg.base_url}/unsubscribe/{link(cfg, 'unsub', s=sub['id'])}"
 
     h, t = [], [f"{cfg.brand}: {subject}", ""]
@@ -161,10 +173,8 @@ def render(cfg: Config, sub, groups):
         h.append(f'<h2 style="font:600 13px {SANS};color:{MUTE};margin:28px 0 4px">{H.escape(a["name"])}</h2>')
         t += [f"== {a['name']} ==", ""]
         for p in papers:
-            authors = json.loads(p["authors"])
-            by = ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
-            tags = " · ".join(x for x in [p["venue"], p["published"], "Open access" if p["is_oa"] else "",
-                                          "Preprint (not peer reviewed)" if p["is_preprint"] else ""] if x)
+            by, tags = byline(p), tag_line(p)
+            save = f"{cfg.base_url}/s/{link(cfg, 'save', s=sub['id'], p=p['id'])}"
             up = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='up')}"
             down = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='down')}"
             h.append(
@@ -174,12 +184,16 @@ def render(cfg: Config, sub, groups):
                 f'<div style="font:12.5px {SANS};color:{MUTE};margin:3px 0 6px">{H.escape(by)}<br>{H.escape(tags)}</div>'
                 f'<div style="font:14px/1.5 {SANS};color:{INK}">{_highlight(H.escape(_snippet(p["abstract"])), words)}</div>'
                 f'<div style="font:12.5px {SANS};margin-top:7px"><a href="{up}" style="color:{ACCENT}">Good match</a>'
-                f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Poor match</a></div></div>')
+                f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Poor match</a>'
+                f' &nbsp;·&nbsp; <a href="{save}" style="color:{ACCENT}">Save</a></div></div>')
             t += [p["title"], f"{by} | {tags}", _snippet(p["abstract"]), p["url"], ""]
         if extra:
+            all_url = f"{cfg.base_url}/all/{link(cfg, 'all', a=a['id'], b=batch)}"
+            n = len(papers) + extra
             h.append(f'<div style="font:13px {SANS};color:{MUTE};padding:10px 0;border-top:1px solid {LINE}">'
-                     f'{extra} more matched this period. Add “leave out” terms to narrow this alert.</div>')
-            t += [f"+ {extra} more matched. Add 'leave out' terms to narrow this alert.", ""]
+                     f'{extra} more matched this period. <a href="{all_url}" style="color:{ACCENT}">See all {n} papers</a>, '
+                     f'or add “leave out” terms to narrow this alert.</div>')
+            t += [f"+ {extra} more matched. See all {n} papers: {all_url}", "Or add 'leave out' terms to narrow this alert.", ""]
     body = "".join(h)
     ad_html = ad_text = ""
     if _wants_ads(cfg, sub):
@@ -199,11 +213,12 @@ def render(cfg: Config, sub, groups):
             f'{body}{ad_html}'
             f'<div style="border-top:1px solid {LINE};margin-top:26px;padding-top:14px;font:12px {SANS};color:{MUTE}">'
             f'<a href="{manage}" style="color:{ACCENT}">Edit or pause your alerts</a> &nbsp;·&nbsp; '
+            f'<a href="{saved_url}" style="color:{ACCENT}">Saved papers</a> &nbsp;·&nbsp; '
             f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Send feedback</a> &nbsp;·&nbsp; '
             f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a><br>'
             f'Rating a paper “Good match” or “Poor match” helps order your future digests.<br>'
             f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex, PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
-    text = "\n".join(t) + ad_text + f"\nEdit or pause: {manage}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
+    text = "\n".join(t) + ad_text + f"\nEdit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
     headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
     return subject, html, text, headers
 
@@ -218,7 +233,7 @@ def send_due(conn, cfg: Config, mailer, now=None, force=False) -> int:
         groups = collect(conn, sub, now, cfg, force)
         if not groups:
             continue
-        subject, html, text, headers = render(cfg, sub, groups)
+        subject, html, text, headers = render(cfg, sub, groups, batch=db.iso(now))
         try:
             mailer.send(sub["email"], subject, html, text, headers)
         except Exception as e:
