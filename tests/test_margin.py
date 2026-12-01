@@ -1149,6 +1149,25 @@ class PipelineTests(unittest.TestCase):
         finally:
             api.search_authors = real
 
+    def test_a_slow_author_search_cannot_use_up_every_web_thread(self):
+        import threading, time
+        import margin.api as api
+        gate = threading.Event()
+        real = api.search_authors
+        api.search_authors = lambda q, m, k: (gate.wait(5), [])[1]
+        try:
+            ts = [threading.Thread(target=lambda i=i: self.app.test_client().get(f"/api/authors?q=slow{i}x")) for i in range(3)]
+            [x.start() for x in ts]
+            time.sleep(0.5)
+            t0 = time.time()
+            r = self.client.get("/api/authors?q=fourth%20one")             # all 3 slots busy: answered at once, not queued
+            self.assertTrue(r.get_json()["unavailable"])
+            self.assertLess(time.time() - t0, 1)
+            self.assertEqual(self.client.get("/").status_code, 200)
+        finally:
+            gate.set(); [x.join() for x in ts]
+            api.search_authors = real
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
