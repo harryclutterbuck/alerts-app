@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 from collections import defaultdict
 from email.utils import parseaddr
@@ -355,6 +356,7 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         updated = c.execute("SELECT MAX(value) m FROM state WHERE substr(key,1,12)='last_ingest_'").fetchone()["m"]
         return jsonify(papers=n, since=since, updated=updated, every_hours=cfg.ingest_every_hours, keep_days=cfg.paper_retention_days)
 
+    author_slots = threading.BoundedSemaphore(3)       # at most 3 author lookups in flight, so a slow OpenAlex can never tie up the whole site
     author_cache: dict = {}                            # typed text -> (when, people), so repeat searches don't spend OpenAlex credits
 
     @app.get("/api/authors")
@@ -368,11 +370,15 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         hit = author_cache.get(key)
         if hit and time.time() - hit[0] < 3600:
             return jsonify(results=hit[1])
+        if not author_slots.acquire(blocking=False):
+            return jsonify(results=[], unavailable=True)
         try:
             found = search_authors(q, cfg.contact_email, cfg.openalex_api_key)
         except Exception as exc:                       # the page still works for topics if author search is down
             app.logger.warning("Author search failed (%s: %s)", type(exc).__name__, exc)
             return jsonify(results=[], unavailable=True)
+        finally:
+            author_slots.release()
         if len(author_cache) > 500:
             author_cache.clear()
         author_cache[key] = (time.time(), found)
