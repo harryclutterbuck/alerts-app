@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS papers(
   title TEXT NOT NULL,
   abstract TEXT NOT NULL DEFAULT '',
   authors TEXT NOT NULL DEFAULT '[]',
+  author_ids TEXT NOT NULL DEFAULT '[]',   -- OpenAlex author IDs (A123…), for exact author alerts
   venue TEXT NOT NULL DEFAULT '',
   published TEXT NOT NULL,
   url TEXT NOT NULL DEFAULT '',
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   name TEXT NOT NULL,
   include TEXT NOT NULL,        -- JSON list of raw terms
   exclude TEXT NOT NULL DEFAULT '[]',
+  authors TEXT NOT NULL DEFAULT '[]',      -- JSON list of {id, name}: people whose new papers always arrive
   sources TEXT NOT NULL DEFAULT '[]',
   oa_only INTEGER NOT NULL DEFAULT 0,
   preprints INTEGER NOT NULL DEFAULT 1,
@@ -63,6 +65,7 @@ CREATE TABLE IF NOT EXISTS matches(
   score INTEGER NOT NULL,
   created_at TEXT NOT NULL,
   sent_at TEXT,
+  via TEXT NOT NULL DEFAULT '',            -- '' = topic match; 'id:Name' or 'name:Name' = an author you follow
   PRIMARY KEY(alert_id, paper_id)
 );
 CREATE INDEX IF NOT EXISTS matches_pending ON matches(alert_id) WHERE sent_at IS NULL;
@@ -105,12 +108,21 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+_NEW_COLUMNS = [
+    ("subscribers", "ads_off", "INTEGER NOT NULL DEFAULT 0"),
+    ("papers", "author_ids", "TEXT NOT NULL DEFAULT '[]'"),
+    ("alerts", "authors", "TEXT NOT NULL DEFAULT '[]'"),
+    ("matches", "via", "TEXT NOT NULL DEFAULT ''"),
+]
+
+
 def _add_columns(conn):
     """Databases created before a column existed get it added once; new databases already have it."""
-    have = {r["name"] for r in conn.execute("PRAGMA table_info(subscribers)")}
-    if "ads_off" not in have:
-        conn.execute("ALTER TABLE subscribers ADD COLUMN ads_off INTEGER NOT NULL DEFAULT 0")
-        conn.commit()
+    for table, column, ddl in _NEW_COLUMNS:
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    conn.commit()
 
 
 def _migrate(conn):
@@ -169,6 +181,8 @@ def upsert_paper(conn, p: dict) -> tuple[int, bool]:
             upd.update(venue=p.get("venue", ""), is_preprint=0, url=p.get("url") or row["url"])
         if not row["abstract"] and p.get("abstract"):
             upd["abstract"] = p["abstract"]
+        if row["author_ids"] in (None, "", "[]") and p.get("author_ids"):
+            upd["author_ids"] = json.dumps(p["author_ids"])   # the same paper seen by OpenAlex later gains its exact author IDs
         if not row["is_oa"] and p.get("is_oa"):
             upd["is_oa"] = 1
         if upd:
@@ -176,10 +190,10 @@ def upsert_paper(conn, p: dict) -> tuple[int, bool]:
             conn.execute(f"UPDATE papers SET {sets} WHERE id=?", (*upd.values(), row["id"]))
         return row["id"], False
     cur = conn.execute(
-        """INSERT INTO papers(doi,source,source_id,title,abstract,authors,venue,published,url,is_oa,is_preprint,ingested_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO papers(doi,source,source_id,title,abstract,authors,author_ids,venue,published,url,is_oa,is_preprint,ingested_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (doi, p["source"], p["source_id"], p["title"].strip(), p.get("abstract", "").strip(),
-         json.dumps(p.get("authors", [])), p.get("venue", ""), p["published"], p.get("url", ""),
+         json.dumps(p.get("authors", [])), json.dumps(p.get("author_ids", [])), p.get("venue", ""), p["published"], p.get("url", ""),
          int(bool(p.get("is_oa"))), int(bool(p.get("is_preprint"))), now_iso()))
     return cur.lastrowid, True
 
@@ -188,10 +202,13 @@ def upsert_paper(conn, p: dict) -> tuple[int, bool]:
 
 def spec_from_row(r) -> AlertSpec:
     return AlertSpec.build(r["id"], json.loads(r["include"]), json.loads(r["exclude"]),
-                           json.loads(r["sources"]), r["oa_only"], r["preprints"], r["activated_at"] or "")
+                           json.loads(r["sources"]), r["oa_only"], r["preprints"], r["activated_at"] or "", json.loads(r["authors"]))
 
 
 # ---------- matching ----------
+
+AUTHOR_SCORE = 5      # a paper by someone you follow ranks above an ordinary keyword hit
+
 
 def run_matching(conn, batch=1000) -> int:
     """Match papers ingested since the last run against all active alerts. Idempotent."""
@@ -211,11 +228,16 @@ def run_matching(conn, batch=1000) -> int:
         if not papers:
             break
         for p in papers:
-            for alert, score in matcher.match(p):
+            by_topic = {a.id: (a, s) for a, s in matcher.match(p)}
+            by_person = {a.id: (a, kind, who) for a, kind, who in matcher.match_authors(p)}
+            for aid in by_topic.keys() | by_person.keys():
+                alert = (by_topic.get(aid) or by_person[aid])[0]
                 if p["ingested_at"] < alert.activated_at:
                     continue  # alerts only cover papers that arrive after they were confirmed
-                cur = conn.execute("INSERT OR IGNORE INTO matches(alert_id,paper_id,score,created_at) VALUES(?,?,?,?)",
-                                   (alert.id, p["id"], score, ts))
+                score = by_topic[aid][1] if aid in by_topic else AUTHOR_SCORE
+                via = f"{by_person[aid][1]}:{by_person[aid][2]}" if aid in by_person else ""
+                cur = conn.execute("INSERT OR IGNORE INTO matches(alert_id,paper_id,score,created_at,via) VALUES(?,?,?,?,?)",
+                                   (alert.id, p["id"], score, ts, via))
                 n += cur.rowcount
             last = p["id"]
         set_state(conn, "matcher_last_paper_id", last)
@@ -231,22 +253,29 @@ def fts_query(spec: AlertSpec) -> str:
 
 def preview(conn, spec: AlertSpec, days=30, limit=50):
     """Matches among recent papers. FTS5 narrows candidates fast; the matcher then applies exact rules."""
-    if not spec.include:
+    if not spec.include and not spec.authors:
         return {"count": 0, "capped": False, "papers": []}
     since = (now_dt() - timedelta(days=days)).date().isoformat()
     cands = conn.execute(
         """SELECT p.* FROM papers_fts f JOIN papers p ON p.id=f.rowid
            WHERE papers_fts MATCH ? AND p.published>=? ORDER BY p.published DESC LIMIT 2000""",
-        (fts_query(spec), since)).fetchall()
+        (fts_query(spec), since)).fetchall() if spec.include else []
     capped = len(cands) >= 2000                    # more matched than we examined: the count is "at least"
     m = Matcher([spec])
-    hits = []
+    hits, seen = [], set()
     for p in cands:
         res = m.match(p)
         if res:
-            hits.append((res[0][1], p))
+            hits.append((res[0][1], p, ""))
+            seen.add(p["id"])
+    for person in spec.authors:                    # papers by followed authors: exact ID matches only (names are too vague to preview)
+        for p in conn.execute("SELECT * FROM papers WHERE published>=? AND author_ids LIKE ? ORDER BY published DESC LIMIT 500",
+                              (since, f'%"{person["id"]}"%')):
+            if p["id"] not in seen and spec.filters_ok(p):
+                seen.add(p["id"])
+                hits.append((AUTHOR_SCORE, p, person["name"]))
     hits.sort(key=lambda x: (x[0], x[1]["published"]), reverse=True)
-    return {"count": len(hits), "capped": capped, "papers": [paper_dict(p, s) for s, p in hits[:limit]]}
+    return {"count": len(hits), "capped": capped, "papers": [dict(paper_dict(p, s), by=who) for s, p, who in hits[:limit]]}
 
 
 def paper_dict(p, score=0):

@@ -89,8 +89,17 @@ def byline(p) -> str:
     return ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
 
 
+def via_label(p) -> str:
+    """'By Jane Smith' for a paper that arrived because you follow its author; 'Possible match: by …' when only the name matched."""
+    try:
+        kind, _, who = (p["via"] or "").partition(":")
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return {"id": f"By {who}", "name": f"Possible match: by {who}"}.get(kind, "") if who else ""
+
+
 def tag_line(p) -> str:
-    return " · ".join(x for x in [p["venue"], p["published"], "Open access" if p["is_oa"] else "",
+    return " · ".join(x for x in [via_label(p), p["venue"], p["published"], "Open access" if p["is_oa"] else "",
                                   "Preprint (not peer reviewed)" if p["is_preprint"] else ""] if x)
 
 
@@ -118,7 +127,7 @@ def collect(conn, sub, now, cfg: Config, force=False):
     for a in conn.execute("SELECT * FROM alerts WHERE subscriber_id=? AND status='active'", (sub["id"],)):
         if not is_due(a, now, cfg, force):
             continue
-        rows = conn.execute("""SELECT p.*, m.score FROM matches m JOIN papers p ON p.id=m.paper_id
+        rows = conn.execute("""SELECT p.*, m.score, m.via FROM matches m JOIN papers p ON p.id=m.paper_id
                                WHERE m.alert_id=? AND m.sent_at IS NULL
                                ORDER BY m.score DESC, p.published DESC""", (a["id"],)).fetchall()
         if rows:

@@ -32,7 +32,7 @@ class Config:
     openalex_max_pages: int = 500                  # per run; 1 credit each, 200 papers each (a full 7-day window is roughly 500 to 700 pages)
     openalex_api_key: str = ""                     # free key from openalex.org/settings/api (required since Feb 2026)
     arxiv_categories: tuple = ("cs.AI", "cs.CL", "cs.LG", "cs.CV", "stat.ML", "q-bio.GN", "quant-ph")
-    max_per_alert: int = 25
+    max_per_alert: int = 10
     providers: str = ""                            # shown on the privacy page: who hosts the data and who sends the email
     operator: str = ""                             # who runs the service; shown in the privacy page and email footers
     digest_hour_utc: int = 7                       # daily/weekly digests go out at or after this hour (UTC)

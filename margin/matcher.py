@@ -17,9 +17,11 @@ Parsing never fails: stray brackets and dangling operators are ignored.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
+from . import people
 from .text import tokens
 
 _LEX = re.compile(r'[\u201c\u201d"][^\u201c\u201d"]*[\u201c\u201d"]?|[()]|[^\s()\u201c\u201d"]+')
@@ -177,12 +179,14 @@ class AlertSpec:
     oa_only: bool = False
     preprints: bool = True
     activated_at: str = ""
+    authors: tuple = ()                # ({"id": "A123…", "name": "Jane Smith"}, …): people whose papers always arrive
 
     @classmethod
-    def build(cls, id, include, exclude=(), sources=(), oa_only=False, preprints=True, activated_at=""):
+    def build(cls, id, include, exclude=(), sources=(), oa_only=False, preprints=True, activated_at="", authors=()):
         inc = [t for t in (Term.parse(x) for x in include) if t]
         exc = [t for t in (Term.parse(x) for x in exclude) if t]
-        return cls(id, inc, exc, frozenset(sources), bool(oa_only), bool(preprints), activated_at)
+        auth = tuple({"id": str(a["id"]), "name": str(a.get("name", ""))} for a in authors if isinstance(a, dict) and a.get("id"))
+        return cls(id, inc, exc, frozenset(sources), bool(oa_only), bool(preprints), activated_at, auth)
 
     def filters_ok(self, p) -> bool:
         if self.sources and p["source"] not in self.sources:
@@ -197,10 +201,45 @@ class AlertSpec:
 class Matcher:
     def __init__(self, alerts: list[AlertSpec]):
         self.index: dict[str, list[tuple[AlertSpec, object]]] = {}
+        self.by_author_id: dict[str, list[tuple[AlertSpec, dict]]] = {}
+        self.by_surname: dict[str, list[tuple[AlertSpec, dict, tuple]]] = {}
         for a in alerts:
             for t in a.include:
                 for anchor in t.anchors():
                     self.index.setdefault(anchor, []).append((a, t))
+            for person in a.authors:
+                self.by_author_id.setdefault(person["id"], []).append((a, person))
+                parsed = people.parse(person["name"])
+                if parsed:
+                    self.by_surname.setdefault(parsed[0], []).append((a, person, parsed))
+
+    def match_authors(self, paper) -> list[tuple[AlertSpec, str, str]]:
+        """Alerts that follow an author of this paper: [(alert, "id" or "name", the followed person's name)].
+        "id" is exact (OpenAlex author ID). "name" is the fallback for papers with no IDs: surname plus initials, so it
+        is only a possible match. A paper with IDs is judged on the IDs alone. Filters (sources, open access,
+        preprints) apply; "leave out" words do not, because the point is to see everything this person publishes."""
+        if not (self.by_author_id or self.by_surname):
+            return []
+        try:
+            ids = json.loads(paper["author_ids"] or "[]")
+        except (KeyError, IndexError, TypeError, ValueError):
+            ids = []
+        found: dict[int, tuple[AlertSpec, str, str]] = {}
+        if ids:
+            for i in ids:
+                for alert, person in self.by_author_id.get(i, ()):
+                    found.setdefault(alert.id, (alert, "id", person["name"]))
+        else:
+            try:
+                names = json.loads(paper["authors"] or "[]")
+            except (KeyError, IndexError, TypeError, ValueError):
+                names = []
+            for n in names:
+                parsed = people.parse(n)
+                for alert, person, theirs in (self.by_surname.get(parsed[0], ()) if parsed else ()):
+                    if people.same_person_maybe(theirs, parsed):
+                        found.setdefault(alert.id, (alert, "name", person["name"]))
+        return [hit for hit in found.values() if hit[0].filters_ok(paper)]
 
     def match(self, paper) -> list[tuple[AlertSpec, int]]:
         """Return [(alert, score)]. Title hits count 3, abstract-only hits count 1."""

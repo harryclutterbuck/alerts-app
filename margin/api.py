@@ -33,6 +33,7 @@ from .config import Config
 from .digest import byline, confirm_email, link, tag_line, when_text
 from .mailer import make_mailer
 from .matcher import AlertSpec
+from .sources.openalex import search_authors
 
 VALID_SOURCES = {"openalex", "pubmed", "arxiv", "biorxiv", "europepmc"}
 FREQS = {"instant", "daily", "weekly"}
@@ -42,6 +43,11 @@ CONSENT = "double-opt-in:v1"
 
 class BadInput(Exception):
     pass
+
+
+def default_name(include, authors) -> str:
+    """What an alert is called when its owner doesn't name it: its topics, or the authors followed."""
+    return (", ".join(include or []) or "By " + ", ".join(a["name"] for a in authors or []))[:80]
 
 
 def clean_alert(d: dict, partial=False) -> dict:
@@ -55,9 +61,23 @@ def clean_alert(d: dict, partial=False) -> dict:
         if any(len(x) > 100 for x in v):
             raise BadInput(f"{key} terms must be under 100 characters")
         return v
+    if not partial or "authors" in d:
+        v = d.get("authors", [])
+        if not isinstance(v, list) or len(v) > 10:
+            raise BadInput("You can follow at most 10 authors in one alert.")
+        seen, ppl = set(), []
+        for x in v:
+            ident = str(x.get("id", "")).strip() if isinstance(x, dict) else ""
+            name = " ".join(str(x.get("name", "")).split())[:100] if isinstance(x, dict) else ""
+            if not re.fullmatch(r"A\d{3,12}", ident) or not name:
+                raise BadInput("That author could not be recognised. Pick them from the list again.")
+            if ident not in seen:
+                seen.add(ident)
+                ppl.append({"id": ident, "name": name, "hint": " ".join(str(x.get("hint", "")).split())[:120]})
+        out["authors"] = ppl
     if not partial or "include" in d:
         out["include"] = terms("include")
-        if not AlertSpec.build(0, out["include"]).include:
+        if out["include"] and not AlertSpec.build(0, out["include"]).include:
             raise BadInput("Add at least one topic to follow.")
     if not partial or "exclude" in d:
         out["exclude"] = terms("exclude")
@@ -75,8 +95,10 @@ def clean_alert(d: dict, partial=False) -> dict:
         if f not in FREQS:
             raise BadInput("Frequency must be instant, daily or weekly.")
         out["frequency"] = f
-    if not partial and not d.get("name") and out.get("include"):
-        out["name"] = ", ".join(out["include"])[:80]
+    if not partial and not out.get("include") and not out.get("authors"):
+        raise BadInput("Add a topic, or pick an author to follow.")
+    if not partial and not d.get("name"):
+        out["name"] = default_name(out.get("include"), out.get("authors"))
     elif d.get("name"):
         out["name"] = str(d["name"])[:80]
     return out
@@ -333,12 +355,35 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         updated = c.execute("SELECT MAX(value) m FROM state WHERE substr(key,1,12)='last_ingest_'").fetchone()["m"]
         return jsonify(papers=n, since=since, updated=updated, every_hours=cfg.ingest_every_hours, keep_days=cfg.paper_retention_days)
 
+    author_cache: dict = {}                            # typed text -> (when, people), so repeat searches don't spend OpenAlex credits
+
+    @app.get("/api/authors")
+    def author_lookup():
+        q = " ".join(request.args.get("q", "").split())[:60]
+        if len(q) < 3:
+            return jsonify(results=[])
+        if limited("au:" + (request.remote_addr or ""), 60, 60):
+            return jsonify(error="Too many requests"), 429
+        key = q.lower()
+        hit = author_cache.get(key)
+        if hit and time.time() - hit[0] < 3600:
+            return jsonify(results=hit[1])
+        try:
+            found = search_authors(q, cfg.contact_email, cfg.openalex_api_key)
+        except Exception as exc:                       # the page still works for topics if author search is down
+            app.logger.warning("Author search failed (%s: %s)", type(exc).__name__, exc)
+            return jsonify(results=[], unavailable=True)
+        if len(author_cache) > 500:
+            author_cache.clear()
+        author_cache[key] = (time.time(), found)
+        return jsonify(results=found)
+
     @app.post("/api/preview")
     def preview():
         if limited("pv:" + (request.remote_addr or ""), 120, 60):
             return jsonify(error="Too many requests"), 429
         a = clean_alert(request.get_json(force=True, silent=True) or {})
-        spec = AlertSpec.build(0, a["include"], a["exclude"], a["sources"], a["oa_only"], a["preprints"])
+        spec = AlertSpec.build(0, a["include"], a["exclude"], a["sources"], a["oa_only"], a["preprints"], authors=a["authors"])
         return jsonify(db.preview(conn(), spec))
 
     @app.post("/api/subscribe")
@@ -356,9 +401,9 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         if c.execute("SELECT COUNT(*) c FROM alerts WHERE subscriber_id=?", (sub["id"],)).fetchone()["c"] >= cfg.max_alerts_per_subscriber:
             raise BadInput("This address already has the maximum number of alerts.")
         cur = c.execute(
-            """INSERT INTO alerts(subscriber_id,name,include,exclude,sources,oa_only,preprints,frequency,status,created_at)
-               VALUES(?,?,?,?,?,?,?,?, 'pending', ?)""",
-            (sub["id"], a["name"], json.dumps(a["include"]), json.dumps(a["exclude"]), json.dumps(a["sources"]),
+            """INSERT INTO alerts(subscriber_id,name,include,exclude,authors,sources,oa_only,preprints,frequency,status,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?, 'pending', ?)""",
+            (sub["id"], a["name"], json.dumps(a["include"]), json.dumps(a["exclude"]), json.dumps(a["authors"]), json.dumps(a["sources"]),
              int(a["oa_only"]), int(a["preprints"]), a["frequency"], db.now_iso()))
         c.commit()
         url = f"{cfg.base_url}/confirm/{link(cfg, 'confirm', s=sub['id'], a=cur.lastrowid)}"
@@ -440,7 +485,7 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         if not alert:
             return page("This link has expired", "<p>Use the link in a more recent email.</p>"
                         "<a class='btn' href='/'>Back to the home page</a>"), 400
-        rows = c.execute("""SELECT p.*, m.score FROM matches m JOIN papers p ON p.id=m.paper_id
+        rows = c.execute("""SELECT p.*, m.score, m.via FROM matches m JOIN papers p ON p.id=m.paper_id
                             WHERE m.alert_id=? AND m.sent_at=? ORDER BY m.score DESC, p.published DESC LIMIT 300""",
                          (alert["id"], p["b"])).fetchall()
         title = f"All papers for “{alert['name']}”"
@@ -527,7 +572,7 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
 
     def alert_json(r):
         return {"id": r["id"], "name": r["name"], "include": json.loads(r["include"]), "exclude": json.loads(r["exclude"]),
-                "sources": json.loads(r["sources"]), "oa_only": bool(r["oa_only"]), "preprints": bool(r["preprints"]),
+                "authors": json.loads(r["authors"]), "sources": json.loads(r["sources"]), "oa_only": bool(r["oa_only"]), "preprints": bool(r["preprints"]),
                 "frequency": r["frequency"], "status": r["status"]}
 
     @app.get("/api/manage")
@@ -579,10 +624,13 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
             if d["status"] not in ("active", "paused") or row["status"] == "pending":
                 raise BadInput("Status can only switch between active and paused.")
             upd["status"] = d["status"]
-        changed_query = any(k in upd for k in ("include", "exclude", "sources", "oa_only", "preprints"))
-        if "include" in upd and "name" not in upd and upd["include"] != json.loads(row["include"]):
-            upd["name"] = ", ".join(upd["include"])[:80]   # keep a custom name unless the topics themselves changed
-        for k in ("include", "exclude", "sources"):
+        new_inc, new_ppl = upd.get("include", json.loads(row["include"])), upd.get("authors", json.loads(row["authors"]))
+        if not new_inc and not new_ppl:
+            raise BadInput("An alert needs a topic or an author to follow.")
+        changed_query = any(k in upd for k in ("include", "exclude", "authors", "sources", "oa_only", "preprints"))
+        if "name" not in upd and (upd.get("include", new_inc) != json.loads(row["include"]) or upd.get("authors", new_ppl) != json.loads(row["authors"])):
+            upd["name"] = default_name(new_inc, new_ppl)   # keep a custom name unless the topics or authors themselves changed
+        for k in ("include", "exclude", "authors", "sources"):
             if k in upd:
                 upd[k] = json.dumps(upd[k])
         for k in ("oa_only", "preprints"):
