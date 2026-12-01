@@ -71,3 +71,7 @@ reader see why and hide ads. Sponsors receive no data about readers, and clicks 
 broken file all mean no ads. Pause one ad by setting `"active": false`, or schedule it with `"start"` and `"end"` dates.
 Set `MARGIN_ADS_FILE` to use a different file. Before switching on: check your privacy page wording, UK advertising and marketing
 rules (ASA, ICO/PECR), and your email provider's terms.
+
+## Following authors
+
+An alert can follow authors as well as topics. Authors are picked from an OpenAlex list (`/api/authors`, rate-limited and cached), so matches on OpenAlex papers use the exact author ID. Papers from other sources carry no IDs, so they are matched on surname plus initials and shown as "Possible match". Leave-out terms do not hide a followed author's papers; source, open-access and preprint filters still apply. Emails show at most 10 papers per alert; the rest are on the "See all" page.
