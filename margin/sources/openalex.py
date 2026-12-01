@@ -3,6 +3,7 @@
 Check OpenAlex's current terms, rate limits and any API-key requirements before launch."""
 import json
 import logging
+import re
 import urllib.error
 from datetime import date
 
@@ -40,6 +41,7 @@ def normalise(w: dict) -> dict | None:
     else:
         source = "openalex"
     authors = [(a.get("author") or {}).get("display_name", "") for a in (w.get("authorships") or [])]
+    author_ids = [i.rsplit("/", 1)[-1] for i in ((a.get("author") or {}).get("id") for a in (w.get("authorships") or [])) if i]
     return {
         "source": source,
         "source_id": w["id"].rsplit("/", 1)[-1],
@@ -47,6 +49,7 @@ def normalise(w: dict) -> dict | None:
         "title": title,
         "abstract": rebuild_abstract(w.get("abstract_inverted_index")),
         "authors": [a for a in authors if a][:20],
+        "author_ids": author_ids[:200],
         "venue": venue,
         "published": w["publication_date"],
         "url": w.get("doi") or loc.get("landing_page_url") or w["id"],
@@ -54,6 +57,20 @@ def normalise(w: dict) -> dict | None:
         "is_preprint": is_preprint,
         "language": w.get("language"),
     }
+
+
+def search_authors(q: str, mailto: str, api_key: str = "", http=get) -> list[dict]:
+    """People matching what was typed, from OpenAlex's author autocomplete (about 200 ms). Each: id (A123…), name,
+    hint (last known institution) and works (paper count), so two people with the same name can be told apart."""
+    params = {"q": q, "mailto": mailto}
+    if api_key:
+        params["api_key"] = api_key
+    out = []
+    for r in (json.loads(http("https://api.openalex.org/autocomplete/authors", params)).get("results") or [])[:8]:
+        aid = str(r.get("id") or "").rsplit("/", 1)[-1]
+        if re.fullmatch(r"A\d+", aid) and r.get("display_name"):
+            out.append({"id": aid, "name": r["display_name"], "hint": r.get("hint") or "", "works": r.get("works_count") or 0})
+    return out
 
 
 def explain(code: int) -> str:
