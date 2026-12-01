@@ -59,7 +59,12 @@ def normalise(w: dict) -> dict | None:
     }
 
 
-def search_authors(q: str, mailto: str, api_key: str = "", http=get) -> list[dict]:
+def _quick_get(url, params=None):
+    """One short attempt. Someone is waiting at a search box, so never retry or wait a minute like the bulk pulls do."""
+    return get(url, params, retries=1, timeout=6)
+
+
+def search_authors(q: str, mailto: str, api_key: str = "", http=_quick_get) -> list[dict]:
     """People matching what was typed, from OpenAlex's author autocomplete (about 200 ms). Each: id (A123…), name,
     hint (last known institution) and works (paper count), so two people with the same name can be told apart."""
     params = {"q": q, "mailto": mailto}
