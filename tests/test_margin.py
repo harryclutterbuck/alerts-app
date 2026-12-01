@@ -903,5 +903,104 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("completed peer review at a journal", page)
             self.assertIn("provisional evidence", page)
 
+    # ---- see all / save / saved list ----
+    def _send_overflow_digest(self, n_papers=5, cap=2):
+        from dataclasses import replace
+        self.cfg = replace(self.cfg, max_per_alert=cap)
+        self.mailer = ConsoleMailer(self.cfg)
+        self.client = create_app(self.cfg, self.mailer).test_client()
+        self.subscribe(include=["crispr"], exclude=[])
+        self.confirm_last()
+        for i in range(n_papers):
+            db.upsert_paper(self.conn, dict(PAPERS[0], source_id=f"OV{i}", doi=f"10.1000/ov.{i}", title=f"Overflow CRISPR paper {i}"))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        return self.mailer.sent[-1]
+
+    def _links(self, mail, prefix):
+        import re
+        return re.findall(r'href="%s(%s/[^"]+)"' % (re.escape(self.cfg.base_url), prefix), mail["html"])
+
+    def test_the_email_links_to_every_paper_when_it_has_to_cut_the_list(self):
+        mail = self._send_overflow_digest()
+        self.assertIn("3 more matched this period", mail["html"])
+        self.assertIn("See all 5 papers", mail["html"])
+        self.assertIn("See all 5 papers:", mail["text"])
+        (path,) = self._links(mail, "/all")
+        page = self.client.get(path).data.decode()
+        for i in range(5):
+            self.assertIn(f"Overflow CRISPR paper {i}", page)
+        self.assertIn("5 papers from one email", page)
+        self.assertIn("Save</a>", page)
+        self.assertIn("Good match", page)
+        self.assertEqual(len(self._links(mail, "/s")), 2)                  # a Save link under each emailed paper
+        self.assertEqual(self.client.get("/all/not-a-token").status_code, 400)
+
+    def test_saving_listing_removing_and_exporting_papers(self):
+        mail = self._send_overflow_digest(n_papers=3, cap=3)
+        self.assertNotIn("See all", mail["html"])                           # nothing was cut, so no extra link
+        saves = self._links(mail, "/s")
+        self.assertEqual(len(saves), 3)
+        first = self.client.get(saves[0])
+        self.assertIn("Saved", first.data.decode())
+        self.client.get(saves[0])                                           # saving twice changes nothing
+        self.client.get(saves[1])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM saved").fetchone()[0], 2)
+        (saved_path,) = set(self._links(mail, "/saved"))
+        page = self.client.get(saved_path).data.decode()
+        self.assertIn("2 saved", page)
+        ris = self.client.get(saved_path + "?format=ris")
+        self.assertIn("attachment", ris.headers["Content-Disposition"])
+        self.assertIn("TY  - JOUR", ris.data.decode())
+        self.assertIn("TI  - Overflow CRISPR paper", ris.data.decode())
+        self.assertIn("Title,Authors", self.client.get(saved_path + "?format=csv").data.decode())
+        pid = self.conn.execute("SELECT paper_id FROM saved LIMIT 1").fetchone()[0]
+        self.assertEqual(self.client.post(saved_path, data={"p": str(pid)}).status_code, 303)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM saved").fetchone()[0], 1)
+        self.assertEqual(self.client.get("/saved/nope").status_code, 400)
+
+    def test_csv_export_defuses_formulas_and_escapes_html(self):
+        from margin.api import export_csv
+        row = {"title": "=HYPERLINK(\"http://x\")", "authors": '["A B"]', "venue": "+cmd", "published": "2026-01-01",
+               "doi": "", "url": "", "is_preprint": 0}
+        out = export_csv([row])
+        self.assertIn("'=HYPERLINK", out)
+        self.assertIn("'+cmd", out)
+        mail = self._send_overflow_digest(n_papers=1, cap=1)
+        self.conn.execute("UPDATE papers SET title='<script>alert(1)</script>'")
+        self.conn.commit()
+        (path,) = self._links(mail, "/s")
+        self.client.get(path)
+        (saved_path,) = set(self._links(mail, "/saved"))
+        page = self.client.get(saved_path).data.decode()
+        self.assertNotIn("<script>alert(1)", page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_saved_papers_survive_cleanup_and_leave_with_the_person(self):
+        mail = self._send_overflow_digest(n_papers=2, cap=2)
+        saves = self._links(mail, "/s")
+        self.client.get(saves[0])
+        self.conn.execute("UPDATE papers SET published='2020-01-01'")
+        self.conn.commit()
+        removed = db.cleanup(self.conn, retention_days=35)
+        self.assertEqual(removed["old_papers_removed"], 1)                  # the unsaved one is gone, the saved one stays
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0], 1)
+        self.conn.execute("DELETE FROM subscribers")
+        self.conn.commit()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM saved").fetchone()[0], 0)
+
+    def test_manage_api_and_privacy_page_know_about_saved_papers(self):
+        mail = self._send_overflow_digest(n_papers=1, cap=1)
+        import re
+        token = re.search(r"/manage\?t=([^\"]+)", mail["html"]).group(1)
+        j = self.client.get("/api/manage", headers={"Authorization": "Bearer " + token}).get_json()
+        self.assertTrue(j["saved_url"].startswith("/saved/"))
+        self.assertEqual(self.client.get(j["saved_url"]).status_code, 200)
+        self.assertIn("Saved papers", self.client.get("/manage").data.decode())
+        privacy = self.client.get("/privacy").data.decode()
+        self.assertIn("The papers you save", privacy)
+        self.assertIn("saved them", privacy)
+
 if __name__ == "__main__":
     unittest.main()
