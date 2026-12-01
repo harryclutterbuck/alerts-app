@@ -203,7 +203,7 @@ async function load(){
   if(!r)return gone("Can’t reach the server","Check that the service is running, then reload this page.");
   if(r.status===401)return gone("This link has expired","Open a more recent email from us and choose “Edit or pause your alerts”.");
   if(!r.ok)return gone("Something went wrong","Reload the page, or try again shortly.");
-  STATE={email:r.j.email,alerts:r.j.alerts,unsub:r.j.unsubscribed};
+  STATE={email:r.j.email,alerts:r.j.alerts,unsub:r.j.unsubscribed,saved:r.j.saved_url};
   render();
 }
 function gone(h,p){$("app").innerHTML='<div class="center"><h1>'+esc(h)+'</h1><p>'+esc(p)+'</p><a class="link" href="/">Create a new alert</a></div>'}
@@ -219,7 +219,7 @@ function render(){
   h+='<div class="foot"><b style="color:var(--ink)">Email settings</b><p style="margin:6px 0 0">Stop every email from {{BRAND_JS}}, or erase your address and all alerts from our records.</p><div class="acts">'
     +(STATE.unsub?'':(CONFIRM==="unsub"?confirmRow("Unsubscribe from all emails?","unsub"):'<button class="b2" data-a="ask-unsub">Unsubscribe from everything</button>'))
     +(CONFIRM==="erase"?confirmRow("Erase all your data? This can’t be undone.","erase"):'<button class="b2 danger" data-a="ask-erase">Delete my data</button>')
-    +'</div><p style="margin-top:18px"><a class="link" href="/privacy">Privacy notice</a> &nbsp;·&nbsp; <a class="link" href="mailto:{{CONTACT}}?subject=Feedback">Send feedback</a></p></div>';
+    +'</div><p style="margin-top:18px"><a class="link" href="'+esc(STATE.saved||"#")+'">Saved papers</a> &nbsp;·&nbsp; <a class="link" href="/privacy">Privacy notice</a> &nbsp;·&nbsp; <a class="link" href="mailto:{{CONTACT}}?subject=Feedback">Send feedback</a></p></div>';
   $("app").innerHTML=h;
   bind();
   if(EDIT!=null)mountEditor(EDIT);
