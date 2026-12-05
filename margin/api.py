@@ -33,6 +33,7 @@ from . import db, tokens
 from .config import Config
 from .digest import byline, confirm_email, link, tag_line, when_text
 from .mailer import make_mailer
+from .rank import doc_tokens, latest_feedback, rerank, suggest_leave_out
 from .matcher import AlertSpec
 from .sources.openalex import search_authors
 
@@ -165,7 +166,59 @@ _LIST_CSS = """
 """
 
 
-def render_list_page(brand, title, lead, items, header=None, tools=""):
+_RATE_CSS = """
+.acts .rate{border:1.5px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--ink);font-weight:600;font-size:13px;transition:background .12s,border-color .12s}
+.acts .rate:hover{border-color:var(--accent)}
+.acts .rate[aria-pressed=true]{background:var(--ok);border-color:var(--ok);color:var(--panel)}
+.acts .rate[aria-pressed=true]::before{content:"\\2713\\00a0"}
+.acts .rate[disabled]{opacity:.6;cursor:wait}
+.paper.flash{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.suggest{background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:14px 18px;margin:0 0 16px;font-size:14px}
+.suggest p{margin:0 0 8px;max-width:none;color:var(--ink)}
+.suggest .fine{margin:8px 0 0;text-align:left;max-width:none}
+.suggest button{margin:0 8px 6px 0;border:1.5px solid var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:6px 12px;font:600 13px var(--sans);cursor:pointer}
+.suggest button[aria-pressed=true]{background:var(--ok);border-color:var(--ok);color:var(--panel)}
+.note{color:var(--mute);font-size:13px;margin:-8px 0 16px}
+"""
+
+
+_RATE_JS = r"""
+(function(){
+const D=JSON.parse(document.getElementById('rdata').textContent),box=document.getElementById('suggest');
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({t:D.t},b))}).then(r=>r.json().then(j=>({ok:r.ok,j})));
+function suggest(words){
+  box.innerHTML='';
+  if(!words||!words.length){box.hidden=true;return}
+  const p=document.createElement('p');
+  p.textContent='Several papers you rated “Poor match” mention '+words.map(w=>'“'+w+'”').join(', ')+'. Skip papers containing these in future?';
+  box.appendChild(p);
+  words.forEach(w=>{const b=document.createElement('button');b.type='button';b.textContent='Leave out “'+w+'”';
+    b.onclick=()=>{b.disabled=true;post('/api/rate/leave-out',{term:w}).then(x=>{if(x.ok){b.setAttribute('aria-pressed','true');b.textContent='✓ Leaving out “'+w+'”'}else{b.disabled=false;b.textContent=x.j.error||'Something went wrong'}}).catch(()=>{b.disabled=false})};
+    box.appendChild(b)});
+  const f=document.createElement('div');f.className='fine';f.textContent='This only changes this alert, and you can undo it any time from “Edit your alerts”. Papers you have already been sent stay as they are.';
+  box.appendChild(f);box.hidden=false;
+}
+suggest(D.suggest);
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button.rate');if(!b||b.disabled)return;
+  const card=b.closest('.paper'),v=b.dataset.v,on=b.getAttribute('aria-pressed')==='true';
+  const act=v==='save'?(on?'unsave':'save'):(on?'none':v);
+  b.disabled=true;
+  post('/api/rate',{p:+b.dataset.p,v:act}).then(x=>{
+    b.disabled=false;
+    if(!x.ok){b.textContent=x.j.error||'Something went wrong';return}
+    if(v==='save'){b.setAttribute('aria-pressed',on?'false':'true');b.textContent=on?'Save':'Saved'}
+    else{card.querySelectorAll('button.rate[data-v=up],button.rate[data-v=down]').forEach(o=>o.setAttribute('aria-pressed',(o.dataset.v===act)?'true':'false'));suggest(act==='down'?x.j.suggest:[])}
+  }).catch(()=>{b.disabled=false;b.textContent='Couldn’t save. Try again'});
+});
+const r=new URLSearchParams(location.search).get('r');
+if(r){const c=document.getElementById('p'+r);if(c){c.classList.add('flash');c.scrollIntoView({block:'center'})}}
+})();
+"""
+
+
+
+def render_list_page(brand, title, lead, items, header=None, tools="", css="", script=""):
     """A wider page for lists of papers (the 'see all' page and the saved-papers list)."""
     b, h = H.escape(brand), H.escape(header or brand)
     return Response(
@@ -174,10 +227,10 @@ def render_list_page(brand, title, lead, items, header=None, tools=""):
         f'<meta name="robots" content="noindex"><title>{H.escape(title)} · {b}</title>'
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
         '<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">'
-        f'<style>{_PAGE_CSS}{_LIST_CSS}</style></head><body><div class="wrap wide">'
+        f'<style>{_PAGE_CSS}{_LIST_CSS}{css}</style></head><body><div class="wrap wide">'
         f'<a class="logo" href="/"><i></i>{h}</a><h1 class="hd">{H.escape(title)}</h1><p class="lead">{lead}</p>'
         f'{"<div class=tools>" + tools + "</div>" if tools else ""}{items}'
-        '</div></body></html>', mimetype="text/html")
+        f'</div>{script}</body></html>', mimetype="text/html")
 
 
 def paper_card(p, actions):
@@ -480,32 +533,103 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         return page("Why am I seeing this?", explain + "<form method=post><input type=hidden name=off value=1>"
                     "<button class='btn'>Hide sponsored messages</button></form>")
 
-    def list_page(title, lead, items, tools=""):
-        return render_list_page(cfg.brand, title, lead, items, cfg.logo_text(), tools)
+    def list_page(title, lead, items, tools="", css="", script=""):
+        return render_list_page(cfg.brand, title, lead, items, cfg.logo_text(), tools, css, script)
+
+    def batch_alert(token):
+        """(token payload, alert row) for a valid 'all' link, else (None, None)."""
+        p = tokens.verify(token or "", cfg.secret, "all")
+        alert = conn().execute("SELECT * FROM alerts WHERE id=?", (p["a"],)).fetchone() if p else None
+        return (p, alert) if alert else (None, None)
 
     @app.get("/all/<token>")
     def see_all(token):
-        p = tokens.verify(token, cfg.secret, "all")
+        p, alert = batch_alert(token)
         c = conn()
-        alert = c.execute("SELECT * FROM alerts WHERE id=?", (p["a"],)).fetchone() if p else None
         if not alert:
             return page("This link has expired", "<p>Use the link in a more recent email.</p>"
                         "<a class='btn' href='/'>Back to the home page</a>"), 400
         rows = c.execute("""SELECT p.*, m.score, m.via FROM matches m JOIN papers p ON p.id=m.paper_id
                             WHERE m.alert_id=? AND m.sent_at=? ORDER BY m.score DESC, p.published DESC LIMIT 300""",
                          (alert["id"], p["b"])).fetchall()
-        title = f"All papers for “{alert['name']}”"
+        title = f"Papers for “{alert['name']}”"
         if not rows:
             return list_page(title, "These papers are no longer stored. Papers are kept for a limited time unless you save them.", "")
+        rows = rerank(c, alert, rows)                                     # same order as the email
+        votes = {v["paper_id"]: v["value"] for v in latest_feedback(c, alert["id"])}
+        saved_ids = {r[0] for r in c.execute("SELECT paper_id FROM saved WHERE subscriber_id=?", (alert["subscriber_id"],))}
         cards = []
         for r in rows:
-            fb = lambda v: f"/f/{link(cfg, 'fb', a=alert['id'], p=r['id'], v=v)}"
-            cards.append(paper_card(r, f'<a href="{fb("up")}">Good match</a><a class="quiet" href="{fb("down")}">Poor match</a>'
-                                       f'<a href="/s/{link(cfg, "save", s=alert["subscriber_id"], p=r["id"])}">Save</a>'))
+            v = votes.get(r["id"], "")
+            btn = lambda val, label, quiet="": (f'<button type="button" class="rate{quiet}" data-v="{val}" data-p="{r["id"]}" '
+                                                f'aria-pressed="{"true" if v == val else "false"}">{label}</button>')
+            sv = r["id"] in saved_ids
+            cards.append(paper_card(r, btn("up", "Good match") + btn("down", "Poor match") +
+                                    f'<button type="button" class="rate" data-v="save" data-p="{r["id"]}" aria-pressed="{"true" if sv else "false"}">'
+                                    f'{"Saved" if sv else "Save"}</button>').replace('<article class="paper"', f'<article class="paper" id="p{r["id"]}"', 1))
         saved = f"/saved/{link(cfg, 'saved', s=alert['subscriber_id'])}"
         n = len(rows)
-        return list_page(title, f"{n} {'paper' if n == 1 else 'papers'} from one email, best matches first.", "".join(cards),
-                         f'<a href="{saved}">Your saved papers</a>')
+        lead = (f"{n} {'paper' if n == 1 else 'papers'} from one email, best matches first. "
+                "Tap Good match, Poor match or Save and it’s recorded straight away, so you can go down the list.")
+        suggest = suggest_leave_out(c, alert)
+        box = '<div class="suggest" id="suggest" hidden></div>'
+        data = json.dumps({"t": token, "suggest": suggest}).replace("<", "\\u003c")
+        script = f'<script id="rdata" type="application/json">{data}</script><script>{_RATE_JS}</script>'
+        return list_page(title, lead, box + "".join(cards), f'<a href="{saved}">Your saved papers</a>', _RATE_CSS, script)
+
+    def _in_batch(c, p, pid):
+        return c.execute("SELECT 1 FROM matches WHERE alert_id=? AND paper_id=? AND sent_at=?", (p["a"], pid, p["b"])).fetchone()
+
+    @app.post("/api/rate")
+    def rate_paper():
+        if limited("rt:" + (request.remote_addr or ""), 300, 60):
+            return jsonify(error="Too many requests"), 429
+        d = request.get_json(force=True, silent=True) or {}
+        p, alert = batch_alert(d.get("t"))
+        c = conn()
+        try:
+            pid = int(d.get("p"))
+        except (TypeError, ValueError):
+            pid = 0
+        act = d.get("v")
+        if not alert or act not in ("up", "down", "none", "save", "unsave") or not _in_batch(c, p, pid):
+            return jsonify(error="This link has expired. Use the link in a more recent email."), 400
+        if act in ("save", "unsave"):
+            if act == "save":
+                c.execute("INSERT OR IGNORE INTO saved(subscriber_id, paper_id, created_at) VALUES(?,?,?)",
+                          (alert["subscriber_id"], pid, db.now_iso()))
+            else:
+                c.execute("DELETE FROM saved WHERE subscriber_id=? AND paper_id=?", (alert["subscriber_id"], pid))
+            c.commit()
+            return jsonify(ok=True, v=act)
+        c.execute("DELETE FROM feedback WHERE alert_id=? AND paper_id=?", (alert["id"], pid))       # one vote per paper: the latest wins
+        if act != "none":
+            c.execute("INSERT INTO feedback(alert_id,paper_id,value,created_at) VALUES(?,?,?,?)", (alert["id"], pid, act, db.now_iso()))
+        c.commit()
+        return jsonify(ok=True, v=act, suggest=suggest_leave_out(c, alert))
+
+    @app.post("/api/rate/leave-out")
+    def rate_leave_out():
+        if limited("lo:" + (request.remote_addr or ""), 60, 60):
+            return jsonify(error="Too many requests"), 429
+        d = request.get_json(force=True, silent=True) or {}
+        p, alert = batch_alert(d.get("t"))
+        c = conn()
+        term = str(d.get("term", "")).strip().lower()
+        if not alert or term not in suggest_leave_out(c, alert):                  # only words we actually suggested
+            return jsonify(error="That word can’t be added from here. Use Edit on your manage page."), 400
+        ex = json.loads(alert["exclude"])
+        if term not in [x.lower() for x in ex]:
+            if len(ex) >= 20:
+                return jsonify(error="This alert already has 20 leave-out terms."), 400
+            ex.append(term)
+            c.execute("UPDATE alerts SET exclude=? WHERE id=?", (json.dumps(ex), alert["id"]))
+            for r in c.execute("""SELECT m.paper_id, pp.title, pp.abstract FROM matches m JOIN papers pp ON pp.id=m.paper_id
+                                  WHERE m.alert_id=? AND m.sent_at IS NULL""", (alert["id"],)).fetchall():
+                if term in doc_tokens(r["title"], r["abstract"]):                   # drop only queued papers that contain it
+                    c.execute("DELETE FROM matches WHERE alert_id=? AND paper_id=?", (alert["id"], r["paper_id"]))
+            c.commit()
+        return jsonify(ok=True, exclude=ex)
 
     @app.get("/s/<token>")
     def save_paper(token):
@@ -563,6 +687,9 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         c.execute("INSERT INTO feedback(alert_id,paper_id,value,created_at) VALUES(?,?,?,?)",
                   (p["a"], p["p"], p["v"], db.now_iso()))
         c.commit()
+        m = c.execute("SELECT sent_at FROM matches WHERE alert_id=? AND paper_id=? AND sent_at IS NOT NULL", (p["a"], p["p"])).fetchone()
+        if m:          # open the web version of this email, so the rest can be rated without going back and forth
+            return Response(status=303, headers={"Location": f"/all/{link(cfg, 'all', a=p['a'], b=m['sent_at'])}?r={p['p']}"})
         manage = f"{cfg.frontend_url}/manage?t={link(cfg, 'manage', s=alert['subscriber_id'])}"
         if p["v"] == "up":
             return page("Thanks", "<p>We’ll rank papers like this one higher in your next digests.</p>", tick=True)

@@ -86,6 +86,40 @@ def rerank(conn, alert, rows):
     return [r for _, _, r in scored]
 
 
+def suggest_leave_out(conn, alert, limit=3, min_poor=3):
+    """Words worth offering as "leave out" terms once someone has rated several papers 'Poor match'.
+
+    A word qualifies only if it turns up in most of the poor-rated papers, in none of the good-rated ones, is not already
+    one of the alert's own terms, and is not so common that it would appear in a large share of everything this alert
+    matches (that would be a generic word like 'patients', and blocking it would throw out good papers too)."""
+    import json, math
+    votes = latest_feedback(conn, alert["id"])
+    poor = [v for v in votes if v["value"] == "down"]
+    if len(poor) < min_poor:
+        return []
+    drop = alert_terms(alert["include"]) | alert_terms(alert["exclude"])
+    good_words = set()
+    for v in votes:
+        if v["value"] == "up":
+            good_words |= doc_tokens(v["title"], v["abstract"])
+    counts = {}
+    for v in poor:
+        for w in doc_tokens(v["title"], v["abstract"], drop):
+            counts[w] = counts.get(w, 0) + 1
+    need = max(2, math.ceil(0.6 * len(poor)))
+    cands = [w for w, n in counts.items() if n >= need and w not in good_words and len(w) >= 4 and w.isalpha()]
+    if not cands:
+        return []
+    recent = conn.execute("""SELECT p.title, p.abstract FROM matches m JOIN papers p ON p.id=m.paper_id
+                             WHERE m.alert_id=? ORDER BY m.rowid DESC LIMIT 200""", (alert["id"],)).fetchall()
+    docs = [doc_tokens(r["title"], r["abstract"]) for r in recent]
+    def share(w):
+        return sum(1 for d in docs if w in d) / len(docs) if docs else 0.0
+    cands = [w for w in cands if share(w) <= 0.35]
+    cands.sort(key=lambda w: (-counts[w], share(w), w))
+    return cands[:limit]
+
+
 def feedback_stats(conn):
     """Per alert: papers emailed, and how the person rated them. The product's own relevance scorecard."""
     out = []
