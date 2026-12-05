@@ -1315,6 +1315,102 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(r.status_code, 503)
         self.assertIn(b"right now", r.data)
 
+    # ---- "You might also like" ----
+    LIKED = ["Marathon runners lactate threshold endurance training aerobic adaptation oxygen uptake",
+             "Marathon training volume lactate threshold endurance aerobic adaptation oxygen uptake economy",
+             "Marathon pacing lactate threshold endurance training aerobic capacity oxygen uptake"]
+    SIMILAR = "Cyclists lactate threshold endurance training aerobic adaptation oxygen uptake capacity"
+
+    def _suggest_fixture(self, likes=3, **alert):
+        self.subscribe(include=["marathon"], exclude=[], **alert)
+        self.confirm_last()
+        self.conn.execute("UPDATE alerts SET activated_at='2000-01-01T00:00:00+00:00'")
+        ids = []
+        for i, title in enumerate(self.LIKED):
+            pid, _ = db.upsert_paper(self.conn, dict(PAPERS[0], source_id=f"L{i}", doi=f"10.1/l{i}", title=title, abstract=title))
+            ids.append(pid)
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        for pid in ids[:likes]:
+            self.conn.execute("INSERT INTO feedback(alert_id,paper_id,value,created_at) VALUES(1,?,?,?)", (pid, "up", db.now_iso()))
+        self.conn.commit()
+
+    def _next_week(self, extra=()):
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="N1", doi="10.1/n1", title="Marathon fuelling strategies", abstract="Marathon fuelling"))
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="S1", doi="10.1/s1", title=self.SIMILAR, abstract=self.SIMILAR))
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="Z1", doi="10.1/z1", title="Zebrafish embryo gene editing", abstract="Zebrafish embryo gene editing screen"))
+        for e in extra:
+            db.upsert_paper(self.conn, e)
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am() + timedelta(days=7))
+        return self.mailer.sent[-1]
+
+    def test_after_a_few_good_matches_the_email_adds_similar_papers_that_missed_the_keywords(self):
+        self._suggest_fixture()
+        html = self._next_week()["html"]
+        self.assertIn("You might also like", html)
+        self.assertIn(self.SIMILAR, html)
+        self.assertNotIn("Zebrafish embryo", html)                                          # unrelated papers are never offered
+        row = self.conn.execute("SELECT via, sent_at FROM matches m JOIN papers p ON p.id=m.paper_id WHERE p.source_id='S1'").fetchone()
+        self.assertEqual(row["via"], "like:")
+        self.assertIsNotNone(row["sent_at"])                                                # stored, so the web version can show and rate it
+        self.assertRegex(html, r"/ml/[^\"]+")
+        self.assertEqual(db.run_matching(self.conn), 0)
+
+    def test_a_suggestion_is_never_repeated_and_needs_three_good_matches(self):
+        self._suggest_fixture()
+        self._next_week()
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="N2", doi="10.1/n2", title="Marathon recovery", abstract="Marathon recovery"))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am() + timedelta(days=14))
+        self.assertNotIn(self.SIMILAR, self.mailer.sent[-1]["html"])                        # already offered once
+        self.setUp()
+        self._suggest_fixture(likes=2)                                                      # only two Good matches: not enough to go on
+        self.assertNotIn("You might also like", self._next_week()["html"])
+
+    def test_suggestions_respect_the_alert_settings_and_the_off_switch(self):
+        self._suggest_fixture()
+        self.conn.execute("UPDATE alerts SET exclude='[\"cyclists\"]'")                       # leave-out words still apply
+        self.conn.commit()
+        self.assertNotIn("You might also like", self._next_week()["html"])
+        self.conn.execute("UPDATE alerts SET exclude='[]'")
+        self.conn.commit()
+        tok = tokens.sign({"t": "ml", "a": 1}, "s3cret")
+        self.assertIn(b"Stop these suggestions", self.client.get(f"/ml/{tok}").data)
+        self.assertEqual(self.conn.execute("SELECT suggest_off FROM alerts").fetchone()[0], 0)    # a GET changes nothing
+        self.client.post(f"/ml/{tok}", data={"off": "1"})
+        self.assertEqual(self.conn.execute("SELECT suggest_off FROM alerts").fetchone()[0], 1)
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="N3", doi="10.1/n3", title="Marathon altitude", abstract="Marathon altitude"))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am() + timedelta(days=14))
+        self.assertNotIn("You might also like", self.mailer.sent[-1]["html"])
+        self.client.post(f"/ml/{tok}", data={"off": "0"})                                    # and it can be turned back on
+        self.assertEqual(self.conn.execute("SELECT suggest_off FROM alerts").fetchone()[0], 0)
+        self.assertEqual(self.client.get("/ml/junk").status_code, 400)
+
+    def test_suggested_papers_appear_on_the_web_version_labelled_and_ratable(self):
+        self._suggest_fixture()
+        self._next_week()
+        sent = self.conn.execute("SELECT sent_at FROM matches m JOIN papers p ON p.id=m.paper_id WHERE p.source_id='S1'").fetchone()[0]
+        tok = tokens.sign({"t": "all", "a": 1, "b": sent}, "s3cret")
+        page = self.client.get(f"/all/{tok}").data.decode()
+        self.assertIn(self.SIMILAR, page)
+        self.assertIn("Suggested: similar to papers you rated Good match", page)
+        pid = self.conn.execute("SELECT id FROM papers WHERE source_id='S1'").fetchone()[0]
+        self.assertEqual(self.client.post("/api/rate", json={"t": tok, "p": pid, "v": "up"}).status_code, 200)
+
+    def test_suggestions_do_not_count_as_papers_matched_in_the_scorecard(self):
+        from margin import rank
+        self._suggest_fixture()
+        self._next_week()
+        before = rank.feedback_stats(self.conn)[0]["sent"]
+        n = self.conn.execute("SELECT COUNT(*) FROM matches WHERE sent_at IS NOT NULL").fetchone()[0]
+        self.assertEqual(before, n - 1)                                                      # everything sent except the one suggestion
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
