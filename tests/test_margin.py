@@ -933,7 +933,7 @@ class PipelineTests(unittest.TestCase):
         for i in range(5):
             self.assertIn(f"Overflow CRISPR paper {i}", page)
         self.assertIn("5 papers from one email", page)
-        self.assertIn("Save</a>", page)
+        self.assertIn('data-v="save"', page)
         self.assertIn("Good match", page)
         self.assertEqual(len(self._links(mail, "/s")), 2)                  # a Save link under each emailed paper
         self.assertEqual(self.client.get("/all/not-a-token").status_code, 400)
@@ -1167,6 +1167,88 @@ class PipelineTests(unittest.TestCase):
         finally:
             gate.set(); [x.join() for x in ts]
             api.search_authors = real
+
+    # ---- rating from the web version of an email ----
+    def _rate_fixture(self, titles):
+        """Send a digest holding these paper titles; returns (all-token, {title: paper id})."""
+        self.subscribe(include=["crispr"], exclude=[])
+        self.confirm_last()
+        for i, title in enumerate(titles):
+            db.upsert_paper(self.conn, dict(PAPERS[0], source_id=f"RT{i}", doi=f"10.1000/rt.{i}", title=title, abstract=title))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        sent = self.conn.execute("SELECT DISTINCT sent_at FROM matches WHERE sent_at IS NOT NULL").fetchone()[0]
+        ids = {r["title"]: r["id"] for r in self.conn.execute("SELECT id, title FROM papers WHERE source_id LIKE 'RT%'")}
+        return tokens.sign({"t": "all", "a": 1, "b": sent}, "s3cret"), ids
+
+    def _rate(self, tok, pid, v):
+        return self.client.post("/api/rate", json={"t": tok, "p": pid, "v": v})
+
+    def test_an_email_rating_link_opens_the_web_version_of_that_email(self):
+        tok, ids = self._rate_fixture(["CRISPR alpha", "CRISPR beta"])
+        pid = ids["CRISPR alpha"]
+        r = self.client.get("/f/" + tokens.sign({"t": "fb", "a": 1, "p": pid, "v": "up"}, "s3cret"))
+        self.assertEqual(r.status_code, 303)
+        self.assertRegex(r.headers["Location"], rf"^/all/[^?]+\?r={pid}$")
+        page = self.client.get(r.headers["Location"]).data.decode()
+        self.assertIn("CRISPR beta", page)                                   # the rest of the email is right there
+        self.assertRegex(page, rf'data-v="up" data-p="{pid}" aria-pressed="true"')   # and the vote just given is already ticked
+
+    def test_rating_in_the_page_records_changes_clears_and_saves(self):
+        tok, ids = self._rate_fixture(["CRISPR alpha", "CRISPR beta"])
+        a, b = ids["CRISPR alpha"], ids["CRISPR beta"]
+        self.assertEqual(self._rate(tok, a, "up").get_json()["ok"], True)
+        self._rate(tok, a, "down")                                            # changed their mind: still one vote
+        self._rate(tok, b, "up")
+        votes = {r["paper_id"]: r["value"] for r in self.conn.execute("SELECT paper_id, value FROM feedback")}
+        self.assertEqual(votes, {a: "down", b: "up"})
+        self._rate(tok, a, "none")                                            # tapping a ticked button again undoes it
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM feedback WHERE paper_id=?", (a,)).fetchone()[0], 0)
+        self._rate(tok, b, "save")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM saved WHERE paper_id=?", (b,)).fetchone()[0], 1)
+        self._rate(tok, b, "unsave")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM saved").fetchone()[0], 0)
+
+    def test_rating_refuses_bad_tokens_foreign_papers_and_odd_values(self):
+        tok, ids = self._rate_fixture(["CRISPR alpha"])
+        pid = ids["CRISPR alpha"]
+        other, _ = db.upsert_paper(self.conn, dict(PAPERS[0], source_id="ELSE", doi="10.1/else", title="Not in this email"))
+        self.conn.commit()
+        self.assertEqual(self._rate("junk", pid, "up").status_code, 400)
+        self.assertEqual(self._rate(tok, other, "up").status_code, 400)       # a paper that was not in this email
+        self.assertEqual(self._rate(tok, pid, "delete").status_code, 400)
+        self.assertEqual(self._rate(tok, "abc", "up").status_code, 400)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 0)
+
+    def test_repeated_poor_matches_suggest_a_leave_out_word_and_one_tap_adds_it(self):
+        tok, ids = self._rate_fixture(["CRISPR zebrafish embryos", "CRISPR zebrafish larvae", "CRISPR zebrafish genome",
+                                       "CRISPR human therapy", "CRISPR maize trial", "CRISPR yeast screen", "CRISPR mouse model",
+                                       "CRISPR rice yield", "CRISPR bacteria phage", "CRISPR plant roots"])
+        for t in ("CRISPR zebrafish embryos", "CRISPR zebrafish larvae"):
+            self.assertEqual(self._rate(tok, ids[t], "down").get_json()["suggest"], [])      # two ratings: too early to say
+        out = self._rate(tok, ids["CRISPR zebrafish genome"], "down").get_json()
+        self.assertEqual(out["suggest"], ["zebrafish"])
+        self.assertNotIn("crispr", out["suggest"])                            # the alert's own term is never suggested
+        self.assertEqual(self.client.post("/api/rate/leave-out", json={"t": tok, "term": "maize"}).status_code, 400)   # not a suggested word
+        self.assertEqual(self.client.post("/api/rate/leave-out", json={"t": tok, "term": "zebrafish"}).status_code, 200)
+        self.assertIn("zebrafish", json.loads(self.conn.execute("SELECT exclude FROM alerts WHERE id=1").fetchone()[0]))
+        self.assertEqual(self.client.post("/api/rate/leave-out", json={"t": tok, "term": "zebrafish"}).status_code, 400)  # already done
+
+    def test_a_word_in_a_good_match_or_in_nearly_everything_is_never_suggested(self):
+        tok, ids = self._rate_fixture(["CRISPR zebrafish alpha", "CRISPR zebrafish beta", "CRISPR zebrafish gamma",
+                                       "CRISPR zebrafish delta", "CRISPR other thing"])
+        self._rate(tok, ids["CRISPR zebrafish delta"], "up")                  # they liked a zebrafish paper
+        for t in ("CRISPR zebrafish alpha", "CRISPR zebrafish beta", "CRISPR zebrafish gamma"):
+            out = self._rate(tok, ids[t], "down").get_json()
+        self.assertEqual(out["suggest"], [])
+
+    def test_the_web_version_shows_votes_already_given(self):
+        tok, ids = self._rate_fixture(["CRISPR alpha"])
+        self._rate(tok, ids["CRISPR alpha"], "down")
+        page = self.client.get(f"/all/{tok}").data.decode()
+        self.assertIn(f'data-v="down" data-p="{ids["CRISPR alpha"]}" aria-pressed="true"', page)
+        self.assertIn('data-v="up" data-p="%d" aria-pressed="false"' % ids["CRISPR alpha"], page)
 
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
