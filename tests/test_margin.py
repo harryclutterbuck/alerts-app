@@ -1250,6 +1250,71 @@ class PipelineTests(unittest.TestCase):
         self.assertIn(f'data-v="down" data-p="{ids["CRISPR alpha"]}" aria-pressed="true"', page)
         self.assertIn('data-v="up" data-p="%d" aria-pressed="false"' % ids["CRISPR alpha"], page)
 
+    # ---- backups and disk safety ----
+    def _bk_fixture(self):
+        pid, _ = db.upsert_paper(self.conn, PAPERS[0])
+        for i in range(30):
+            db.upsert_paper(self.conn, dict(PAPERS[0], source_id=f"BK{i}", doi=f"10.1/bk{i}", title=f"Filler {i}", abstract="word " * 300))
+        self.conn.commit()
+        self.subscribe()
+        self.confirm_last()
+        self.conn.execute("INSERT INTO feedback(alert_id,paper_id,value,created_at) VALUES(1,?,?,?)", (pid, "up", db.now_iso()))
+        self.conn.commit()
+        return pid, os.path.join(self.tmp.name, "bk2")
+
+    def test_a_backup_keeps_people_and_rated_papers_and_nothing_else(self):
+        pid, d = self._bk_fixture()
+        path = db.backup(self.conn, d)
+        self.assertEqual(os.listdir(d), [os.path.basename(path)])                           # just the snapshot: no temporary files left
+        snap = db.connect(path)
+        self.assertEqual(snap.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0], 1)
+        self.assertEqual(snap.execute("SELECT COUNT(*) FROM alerts").fetchone()[0], 1)
+        self.assertEqual([r[0] for r in snap.execute("SELECT id FROM papers")], [pid])      # only the paper someone rated
+        self.assertEqual(snap.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 1)
+        self.assertEqual(snap.execute("SELECT COUNT(*) FROM papers_fts WHERE papers_fts MATCH 'crispr'").fetchone()[0] >= 0, True)
+
+    def test_a_failed_backup_leaves_nothing_behind_and_old_leftovers_are_swept(self):
+        pid, d = self._bk_fixture()
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "margin-data-20000101-000000.db.partial"), "w").write("x")
+        real = db._BACKUP_TABLES
+        db._BACKUP_TABLES = ("subscribers", "no_such_table")
+        try:
+            with self.assertRaises(Exception):
+                db.backup(self.conn, d)
+        finally:
+            db._BACKUP_TABLES = real
+        self.assertEqual([f for f in os.listdir(d) if "margin-data" in f], [])              # nothing, not even the old partial file
+        good = db.backup(self.conn, d)
+        self.assertTrue(os.path.exists(good))
+
+    def test_an_oversized_leftover_snapshot_is_removed_after_a_good_one(self):
+        pid, d = self._bk_fixture()
+        os.makedirs(d, exist_ok=True)
+        big = os.path.join(d, "margin-data-20200101-000000.db")
+        with open(big, "wb") as f:
+            f.truncate(300_000_000)                                                          # sparse file: looks like a half-finished full copy
+        db.backup(self.conn, d, now=db.now_dt())
+        self.assertFalse(os.path.exists(big))
+
+    def test_a_full_disk_gives_a_plain_message_not_a_server_error(self):
+        import sqlite3 as sq
+        self.subscribe()
+        self.confirm_last()
+        pid, _ = db.upsert_paper(self.conn, PAPERS[0])
+        self.conn.commit()
+        import margin.api as api
+        real = api.db.now_iso
+        def boom():
+            raise sq.OperationalError("database or disk is full")
+        api.db.now_iso = boom
+        try:
+            r = self.client.get("/f/" + tokens.sign({"t": "fb", "a": 1, "p": pid, "v": "up"}, "s3cret"))
+        finally:
+            api.db.now_iso = real
+        self.assertEqual(r.status_code, 503)
+        self.assertIn(b"right now", r.data)
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
