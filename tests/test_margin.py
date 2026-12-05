@@ -1411,6 +1411,84 @@ class PipelineTests(unittest.TestCase):
         n = self.conn.execute("SELECT COUNT(*) FROM matches WHERE sent_at IS NOT NULL").fetchone()[0]
         self.assertEqual(before, n - 1)                                                      # everything sent except the one suggestion
 
+    # ---- starter topics and share links ----
+    def test_every_starter_topic_is_valid_and_finds_a_plausible_paper(self):
+        from margin import topics
+        T = topics.load()
+        self.assertGreaterEqual(len(T), 20)
+        self.assertEqual(len({t["slug"] for t in T}), len(T))
+        samples = {"acl-injury-rehabilitation": "Return to sport after anterior cruciate ligament reconstruction",
+                   "tendinopathy": "Loading programmes for Achilles tendinopathy",
+                   "low-back-pain": "Exercise therapy for chronic low back pain",
+                   "concussion-in-sport": "Sport-related concussion recovery in adolescents",
+                   "resistance-training": "Resistance training and muscle hypertrophy in older adults",
+                   "high-intensity-interval-training": "HIIT versus continuous training for fitness",
+                   "physical-activity-mental-health": "Physical activity and depression in adolescents",
+                   "sedentary-behaviour": "Sedentary behaviour and mortality",
+                   "female-athlete-health": "The menstrual cycle and performance in female athletes"}
+        for tp in T:
+            spec = AlertSpec.build(1, tp["include"], tp["exclude"])
+            self.assertEqual(len(spec.include), len(tp["include"]), tp["slug"])        # every term is understood
+            if tp["slug"] in samples:
+                paper = {"title": samples[tp["slug"]], "abstract": "", "source": "pubmed", "is_oa": 1, "is_preprint": 0}
+                self.assertTrue(Matcher([spec]).match(paper), tp["slug"])
+            self.assertFalse(Matcher([spec]).match({"title": "Protein folding in yeast", "abstract": "", "source": "pubmed", "is_oa": 1, "is_preprint": 0}), tp["slug"])
+
+    def test_topics_pages_sitemap_and_robots(self):
+        from urllib.parse import urlparse, parse_qs
+        r = self.client.get("/topics")
+        self.assertEqual(r.status_code, 200)
+        page = r.data.decode()
+        self.assertIn("Tendinopathy", page)
+        self.assertNotIn('content="noindex"', page)                                         # topic pages are meant to be found
+        self.assertIn('rel="canonical"', page)
+        self.assertIn("/?t=", page)
+        t = self.client.get("/topics/tendinopathy")
+        self.assertEqual(t.status_code, 200)
+        self.assertIn("Get alerts on this topic", t.data.decode())
+        self.assertEqual(self.client.get("/topics/not-a-topic").status_code, 404)
+        self.assertEqual(self.client.get("/topics/..%2f..%2fetc").status_code, 404)
+        sm = self.client.get("/sitemap.xml").data.decode()
+        self.assertIn("/topics/tendinopathy", sm)
+        self.assertEqual(self.client.get("/sitemap.xml").mimetype, "application/xml")
+        robots = self.client.get("/robots.txt").data.decode()
+        for path in ("/f/", "/manage", "/all/", "/saved/", "/api/"):
+            self.assertIn("Disallow: " + path, robots)
+        self.assertIn("Sitemap:", robots)
+
+    def test_a_topic_page_shows_recent_papers_when_there_are_some(self):
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="TP1", doi="10.1/tp1", title="Eccentric loading for Achilles tendinopathy",
+                                        abstract="tendinopathy trial", published=db.now_dt().date().isoformat()))
+        self.conn.commit()
+        page = self.client.get("/topics/tendinopathy").data.decode()
+        self.assertIn("New in the last 30 days: 1 paper", page)
+        self.assertIn("Eccentric loading for Achilles tendinopathy", page)
+
+    def test_share_links_carry_only_the_search_and_open_the_form_prefilled(self):
+        from margin import topics
+        q = topics.share_query(['"Achilles tendon" AND pain', "tendinopathy"], ["review"], "daily")
+        self.assertEqual(q, "t=%22Achilles+tendon%22+AND+pain&t=tendinopathy&x=review&f=daily")
+        self.assertEqual(topics.share_query(["a"] * 30), "&".join(["t=a"] * 10))           # capped
+        self.assertNotIn("f=", topics.share_query(["a"], frequency="hourly"))               # unknown values dropped
+        self.subscribe(include=["marathon"], exclude=["review"], frequency="weekly")
+        self.confirm_last()
+        self.conn.execute("UPDATE alerts SET activated_at='2000-01-01T00:00:00+00:00'")
+        db.upsert_paper(self.conn, dict(PAPERS[0], source_id="SH1", doi="10.1/sh1", title="Marathon pacing", abstract="Marathon pacing"))
+        self.conn.commit()
+        db.run_matching(self.conn)
+        digest.send_due(self.conn, self.cfg, self.mailer, now=next_monday_8am())
+        mail = self.mailer.sent[-1]
+        self.assertIn("Know a colleague who", mail["html"])
+        self.assertIn("/?t=marathon&amp;x=review&amp;f=weekly", mail["html"])
+        self.assertIn("/?t=marathon&x=review&f=weekly", mail["text"])
+        shared = [l for l in mail["text"].splitlines() if l.startswith("Share")][0]
+        self.assertNotIn("@", shared)                                                       # nothing about the subscriber
+        self.assertNotIn("/manage", shared)
+        home = self.client.get("/").data.decode()
+        self.assertIn('property="og:title"', home)
+        self.assertIn('new URLSearchParams(location.search)', home)
+        self.assertIn('id="share"', home)
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
