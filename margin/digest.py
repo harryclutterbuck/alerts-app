@@ -226,7 +226,7 @@ def render(cfg: Config, sub, groups, batch=None):
             f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Send feedback</a> &nbsp;·&nbsp; '
             f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a><br>'
             f'Rating a paper “Good match” or “Poor match” helps order your future digests.<br>'
-            f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex, PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
+            f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex (a free index of research from journals worldwide), PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
     text = "\n".join(t) + ad_text + f"\nEdit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
     headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
     return subject, html, text, headers
