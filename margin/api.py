@@ -417,11 +417,11 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
                 out.append(f'<div class="grp">{H.escape(group)}</div>')
             out.append(f'<article class="paper tcard"><div><h2><a href="/topics/{t["slug"]}">{H.escape(t["title"])}</a></h2>'
                        f'<p>{H.escape(t["blurb"])}</p></div><a class="btn" href="{H.escape(topic_url(t))}">Get alerts</a></article>')
-        return list_page("Starter topics", "Pick a ready-made alert and tweak it before you subscribe, or "
-                         "<a href=\"/\">build your own</a>. Every one is free and has a one-click unsubscribe.",
+        return list_page("Starter topics", "A few ready-made examples to get you started. Margin works for any field, so you can tweak one before you subscribe, or "
+                         "<a href=\"/\">build your own</a>. Every alert is free and has a one-click unsubscribe.",
                          "".join(out), css=_TOPIC_CSS, index_url=f"{cfg.base_url}/topics",
-                         desc=f"Ready-made research alerts for health and movement science, from {cfg.brand}: new papers on tendinopathy, ACL rehabilitation, "
-                              "strength training, physical activity and more, by email.")
+                         desc=f"Ready-made research alerts from {cfg.brand}: new papers by email on topics from tendinopathy and strength training "
+                              "to gene editing and machine learning. Or build your own for any field.")
 
     @app.get("/topics/<slug>")
     def topic_page(slug):

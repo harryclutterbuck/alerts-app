@@ -300,5 +300,96 @@
    "physiotherapy AND \"randomized controlled trial\""
   ],
   "exclude": []
+ },
+ {
+  "slug": "large-language-models",
+  "group": "Other fields",
+  "title": "Large language models",
+  "blurb": "New work on large language models: training, evaluation, safety and applications.",
+  "include": [
+   "\"large language models\"",
+   "\"language model\" AND (LLM OR LLMs)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "gene-editing",
+  "group": "Other fields",
+  "title": "Gene editing",
+  "blurb": "CRISPR, base editing and other ways of changing genes, in research and therapy.",
+  "include": [
+   "CRISPR",
+   "\"gene editing\"",
+   "\"base editing\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "cancer-immunotherapy",
+  "group": "Other fields",
+  "title": "Cancer immunotherapy",
+  "blurb": "Checkpoint inhibitors, cell therapies and other immune treatments for cancer.",
+  "include": [
+   "immunotherapy AND cancer",
+   "\"checkpoint inhibitor\"",
+   "\"chimeric antigen receptor\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "antimicrobial-resistance",
+  "group": "Other fields",
+  "title": "Antimicrobial resistance",
+  "blurb": "Antibiotic resistance: surveillance, new treatments and stewardship.",
+  "include": [
+   "\"antimicrobial resistance\"",
+   "\"antibiotic resistance\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "long-covid",
+  "group": "Other fields",
+  "title": "Long COVID",
+  "blurb": "Symptoms, mechanisms and treatment of long COVID.",
+  "include": [
+   "\"long covid\"",
+   "\"post-COVID condition\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "climate-adaptation",
+  "group": "Other fields",
+  "title": "Climate change adaptation",
+  "blurb": "How people, places and systems adapt to a changing climate.",
+  "include": [
+   "\"climate change\" AND adaptation",
+   "\"climate adaptation\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "quantum-computing",
+  "group": "Other fields",
+  "title": "Quantum computing",
+  "blurb": "Quantum algorithms, hardware and error correction.",
+  "include": [
+   "\"quantum computing\"",
+   "\"quantum error correction\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "batteries",
+  "group": "Other fields",
+  "title": "Batteries and energy storage",
+  "blurb": "Lithium-ion, solid-state and other battery technology.",
+  "include": [
+   "\"lithium-ion battery\"",
+   "\"solid-state battery\"",
+   "\"sodium-ion\""
+  ],
+  "exclude": []
  }
 ]
