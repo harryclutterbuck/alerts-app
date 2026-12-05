@@ -95,6 +95,8 @@ def via_label(p) -> str:
         kind, _, who = (p["via"] or "").partition(":")
     except (KeyError, IndexError, TypeError):
         return ""
+    if kind == "like":
+        return "Suggested: similar to papers you rated Good match"
     return {"id": f"By {who}", "name": f"Possible match: by {who}"}.get(kind, "") if who else ""
 
 
@@ -164,7 +166,7 @@ def _wants_ads(cfg, sub):
         return True
 
 
-def render(cfg: Config, sub, groups, batch=None):
+def render(cfg: Config, sub, groups, batch=None, suggest=None):
     total = sum(len(p) + x for _, p, x in groups)
     first = groups[0][0]
     if len(groups) == 1:
@@ -177,25 +179,30 @@ def render(cfg: Config, sub, groups, batch=None):
     unsub = f"{cfg.base_url}/unsubscribe/{link(cfg, 'unsub', s=sub['id'])}"
 
     h, t = [], [f"{cfg.brand}: {subject}", ""]
+    suggest = suggest or {}
+
+    def add_card(p, a, words):
+        by, tags = byline(p), tag_line(p)
+        save = f"{cfg.base_url}/s/{link(cfg, 'save', s=sub['id'], p=p['id'])}"
+        up = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='up')}"
+        down = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='down')}"
+        h.append(
+            f'<div style="padding:14px 0;border-top:1px solid {LINE}">'
+            f'<a href="{H.escape(p["url"])}" style="font:600 18px/1.3 {SERIF};color:{ACCENT};text-decoration:none">'
+            f'{H.escape(p["title"])}</a>'
+            f'<div style="font:12.5px {SANS};color:{MUTE};margin:3px 0 6px">{H.escape(by)}<br>{H.escape(tags)}</div>'
+            f'<div style="font:14px/1.5 {SANS};color:{INK}">{_highlight(H.escape(_snippet(p["abstract"])), words)}</div>'
+            f'<div style="font:12.5px {SANS};margin-top:7px"><a href="{up}" style="color:{ACCENT}">Good match</a>'
+            f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Poor match</a>'
+            f' &nbsp;·&nbsp; <a href="{save}" style="color:{ACCENT}">Save</a></div></div>')
+        t.extend([p["title"], f"{by} | {tags}", _snippet(p["abstract"]), p["url"], ""])
+
     for a, papers, extra in groups:
         words = _words(a)
         h.append(f'<h2 style="font:600 13px {SANS};color:{MUTE};margin:28px 0 4px">{H.escape(a["name"])}</h2>')
         t += [f"== {a['name']} ==", ""]
         for p in papers:
-            by, tags = byline(p), tag_line(p)
-            save = f"{cfg.base_url}/s/{link(cfg, 'save', s=sub['id'], p=p['id'])}"
-            up = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='up')}"
-            down = f"{cfg.base_url}/f/{link(cfg, 'fb', a=a['id'], p=p['id'], v='down')}"
-            h.append(
-                f'<div style="padding:14px 0;border-top:1px solid {LINE}">'
-                f'<a href="{H.escape(p["url"])}" style="font:600 18px/1.3 {SERIF};color:{ACCENT};text-decoration:none">'
-                f'{H.escape(p["title"])}</a>'
-                f'<div style="font:12.5px {SANS};color:{MUTE};margin:3px 0 6px">{H.escape(by)}<br>{H.escape(tags)}</div>'
-                f'<div style="font:14px/1.5 {SANS};color:{INK}">{_highlight(H.escape(_snippet(p["abstract"])), words)}</div>'
-                f'<div style="font:12.5px {SANS};margin-top:7px"><a href="{up}" style="color:{ACCENT}">Good match</a>'
-                f' &nbsp;·&nbsp; <a href="{down}" style="color:{MUTE}">Poor match</a>'
-                f' &nbsp;·&nbsp; <a href="{save}" style="color:{ACCENT}">Save</a></div></div>')
-            t += [p["title"], f"{by} | {tags}", _snippet(p["abstract"]), p["url"], ""]
+            add_card(p, a, words)
         if extra:
             all_url = f"{cfg.base_url}/all/{link(cfg, 'all', a=a['id'], b=batch)}"
             n = len(papers) + extra
@@ -203,6 +210,15 @@ def render(cfg: Config, sub, groups, batch=None):
                      f'{extra} more matched this period. <a href="{all_url}" style="color:{ACCENT}">See all {n} papers</a>, '
                      f'or add “leave out” terms to narrow this alert.</div>')
             t += [f"+ {extra} more matched. See all {n} papers: {all_url}", "Or add 'leave out' terms to narrow this alert.", ""]
+        more = suggest.get(a["id"]) or []
+        if more:
+            off = f"{cfg.base_url}/ml/{link(cfg, 'ml', a=a['id'])}"
+            h.append(f'<div style="font:600 13px {SANS};color:{MUTE};margin:26px 0 2px;border-top:2px solid {LINE};padding-top:14px">You might also like</div>'
+                     f'<div style="font:12.5px/1.5 {SANS};color:{MUTE};margin-bottom:4px">These didn’t match your search terms. They’re here because they’re similar to papers '
+                     f'you rated “Good match”. <a href="{off}" style="color:{MUTE}">Stop these suggestions</a></div>')
+            t += ["-- You might also like --", "Not matched by your search terms, but similar to papers you rated Good match.", f"Stop these: {off}", ""]
+            for p in more:
+                add_card(p, a, set())
     body = "".join(h)
     ad_html = ad_text = ""
     if _wants_ads(cfg, sub):
@@ -242,7 +258,13 @@ def send_due(conn, cfg: Config, mailer, now=None, force=False) -> int:
         groups = collect(conn, sub, now, cfg, force)
         if not groups:
             continue
-        subject, html, text, headers = render(cfg, sub, groups, batch=db.iso(now))
+        suggest = {}
+        for a, papers, _ in groups:
+            try:
+                suggest[a["id"]] = rank.suggest_similar(conn, a, exclude_ids={p["id"] for p in papers})
+            except Exception as e:                    # suggestions are a bonus: never let them stop an email going out
+                print(f"[suggest] skipped for alert {a['id']}: {e}")
+        subject, html, text, headers = render(cfg, sub, groups, batch=db.iso(now), suggest=suggest)
         try:
             mailer.send(sub["email"], subject, html, text, headers)
         except Exception as e:
@@ -252,6 +274,9 @@ def send_due(conn, cfg: Config, mailer, now=None, force=False) -> int:
         for a, _, _ in groups:
             conn.execute("UPDATE matches SET sent_at=? WHERE alert_id=? AND sent_at IS NULL", (ts, a["id"]))
             conn.execute("UPDATE alerts SET last_sent_at=? WHERE id=?", (ts, a["id"]))
+            for p in suggest.get(a["id"], []):        # stored as matches so the web version can show and rate them; 'like:' marks them
+                conn.execute("INSERT OR IGNORE INTO matches(alert_id,paper_id,score,created_at,sent_at,via) VALUES(?,?,0,?,?,'like:')",
+                             (a["id"], p["id"], ts, ts))
         conn.commit()
         sent += 1
     return sent

@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS alerts(
   status TEXT NOT NULL DEFAULT 'pending',   -- pending | active | paused
   created_at TEXT NOT NULL,
   activated_at TEXT,
-  last_sent_at TEXT
+  last_sent_at TEXT,
+  suggest_off INTEGER NOT NULL DEFAULT 0    -- 1 = no "You might also like" section for this alert
 );
 CREATE TABLE IF NOT EXISTS matches(
   alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
@@ -113,6 +114,7 @@ _NEW_COLUMNS = [
     ("papers", "author_ids", "TEXT NOT NULL DEFAULT '[]'"),
     ("alerts", "authors", "TEXT NOT NULL DEFAULT '[]'"),
     ("matches", "via", "TEXT NOT NULL DEFAULT ''"),
+    ("alerts", "suggest_off", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

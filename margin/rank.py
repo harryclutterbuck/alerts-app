@@ -86,6 +86,57 @@ def rerank(conn, alert, rows):
     return [r for _, _, r in scored]
 
 
+SIM_MIN = 0.10      # a candidate must be at least this similar (word overlap) to papers the person rated "Good match"
+
+
+def suggest_similar(conn, alert, exclude_ids=(), limit=3, min_liked=3, days=30):
+    """Recent papers that do NOT match this alert's search terms but read like papers its owner rated "Good match".
+
+    Only used once someone has given a few Good matches, so there is something real to go on. Candidates come from a
+    full-text search on the most characteristic words of the liked papers, are then scored by word overlap (the alert's own
+    terms are ignored, so this finds papers *beyond* the keywords), and anything resembling a "Poor match" is pushed down.
+    The alert's source, open-access, preprint and leave-out settings still apply. Papers already matched, already suggested
+    (suggestions are stored as matches) or already rated are never offered."""
+    from collections import Counter
+    from datetime import timedelta
+    from . import db
+
+    if alert["suggest_off"]:
+        return []
+    prof = Profile(conn, alert)
+    if len(prof.up) < min_liked:
+        return []
+    freq = Counter(w for toks in prof.up for w in toks)
+    words = [w for w, _ in freq.most_common(30) if w.isalnum() and len(w) > 3][:12]
+    if len(words) < 4:
+        return []
+    since = (db.now_dt() - timedelta(days=days)).date().isoformat()
+    cands = conn.execute("""SELECT p.* FROM papers_fts f JOIN papers p ON p.id=f.rowid
+                            WHERE papers_fts MATCH ? AND p.published>=? ORDER BY p.published DESC LIMIT 400""",
+                         (" OR ".join(f'"{w}"' for w in words), since)).fetchall()
+    skip = set(exclude_ids)
+    skip |= {r[0] for r in conn.execute("SELECT paper_id FROM matches WHERE alert_id=?", (alert["id"],))}
+    skip |= {r[0] for r in conn.execute("SELECT paper_id FROM feedback WHERE alert_id=?", (alert["id"],))}
+    spec = db.spec_from_row(alert)
+    from .matcher import Doc
+    scored = []
+    for p in cands:
+        if p["id"] in skip or not spec.filters_ok(p):
+            continue
+        if spec.exclude:
+            doc = Doc.of_paper(p)
+            if any(t.matches(doc) for t in spec.exclude):
+                continue
+        toks = doc_tokens(p["title"], p["abstract"], prof.drop)
+        if not toks:
+            continue
+        up, down = Profile._sim(toks, prof.up), Profile._sim(toks, prof.down)
+        if up >= SIM_MIN and up - down >= SIM_MIN * 0.7:
+            scored.append((up - down, p["published"], p))
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [p for _, _, p in scored[:limit]]
+
+
 def suggest_leave_out(conn, alert, limit=3, min_poor=3):
     """Words worth offering as "leave out" terms once someone has rated several papers 'Poor match'.
 
@@ -124,7 +175,7 @@ def feedback_stats(conn):
     """Per alert: papers emailed, and how the person rated them. The product's own relevance scorecard."""
     out = []
     for a in conn.execute("SELECT id, name FROM alerts ORDER BY id"):
-        sent = conn.execute("SELECT COUNT(*) c FROM matches WHERE alert_id=? AND sent_at IS NOT NULL", (a["id"],)).fetchone()["c"]
+        sent = conn.execute("SELECT COUNT(*) c FROM matches WHERE alert_id=? AND sent_at IS NOT NULL AND via NOT LIKE 'like:%'", (a["id"],)).fetchone()["c"]
         votes = latest_feedback(conn, a["id"])
         up = sum(1 for v in votes if v["value"] == "up")
         down = sum(1 for v in votes if v["value"] == "down")

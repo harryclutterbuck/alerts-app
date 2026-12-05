@@ -640,6 +640,27 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
             c.commit()
         return jsonify(ok=True, exclude=ex)
 
+    @app.route("/ml/<token>", methods=["GET", "POST"])
+    def suggestions_choice(token):
+        p = tokens.verify(token, cfg.secret, "ml")
+        c = conn()
+        row = c.execute("SELECT * FROM alerts WHERE id=?", (p["a"],)).fetchone() if p else None
+        if not row:
+            return page("This link has expired", "<p>Use the link in a more recent email.</p>"
+                        "<a class='btn' href='/'>Back to the home page</a>"), 400
+        off = bool(row["suggest_off"])
+        if request.method == "POST":
+            off = request.form.get("off") == "1"
+            c.execute("UPDATE alerts SET suggest_off=? WHERE id=?", (int(off), row["id"]))
+            c.commit()
+        what = ("<p>Emails include up to three papers that don’t match your search terms but are similar to ones you rated “Good match”. "
+                f"This setting only applies to the alert “{H.escape(row['name'])}”.</p>")
+        if off:
+            return page("Suggestions are off", what + "<form method=post><input type=hidden name=off value=0>"
+                        "<button class='btn'>Turn them back on</button></form>", tick=request.method == "POST")
+        return page("“You might also like”", what + "<form method=post><input type=hidden name=off value=1>"
+                    "<button class='btn'>Stop these suggestions</button></form>", tick=request.method == "POST")
+
     @app.get("/s/<token>")
     def save_paper(token):
         p = tokens.verify(token, cfg.secret, "save")
