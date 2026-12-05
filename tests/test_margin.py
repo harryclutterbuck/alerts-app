@@ -1489,6 +1489,15 @@ class PipelineTests(unittest.TestCase):
         self.assertIn('new URLSearchParams(location.search)', home)
         self.assertIn('id="share"', home)
 
+    def test_the_public_pages_do_not_present_margin_as_one_field_only(self):
+        home = self.client.get("/").data.decode()
+        self.assertNotIn("movement science", home)
+        self.assertIn("ready-made example topics", home)
+        topics_page = self.client.get("/topics").data.decode()
+        self.assertIn("works for any field", topics_page)
+        self.assertNotIn("health and movement science", topics_page)
+        self.assertIn("Other fields", topics_page)
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
