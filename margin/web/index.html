@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{BRAND}} – research alerts</title>
+<meta name="description" content="Free email alerts for new research papers on your topic, from journals and preprint servers. Built for health and movement science. No account needed.">
+<meta property="og:title" content="{{BRAND}}: new research on your topic, in your inbox">
+<meta property="og:description" content="Free email alerts for new research papers on your topic, from journals and preprint servers. No account needed.">
+<meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
 <style>
@@ -45,6 +49,8 @@ h1{font:400 clamp(30px,4.4vw,46px)/1.08 var(--serif);letter-spacing:-.02em;margi
 .field>label,.field>.lab{display:block;font-weight:600;margin-bottom:3px}
 .sub{color:var(--mute);font-size:13px;margin:0 0 9px}
 .srcnote{color:var(--mute);font-size:12.5px}
+.sharebtn{all:unset;cursor:pointer;color:var(--accent);font-size:13px;font-weight:600;margin:-2px 0 14px;display:block}
+.sharebtn[hidden]{display:none}.sharebtn:hover{text-decoration:underline}.sharebtn:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
 .tip{margin:0 0 10px;font-size:13px}
 .tip summary{cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:600;list-style:none;border-radius:6px}
 .tip summary::-webkit-details-marker{display:none}
@@ -164,6 +170,7 @@ mark{background:var(--hl);color:var(--hl-ink);border-radius:3px;padding:0 2px}
           <div class="aubox"><div class="box" id="incbox" data-for="inc"><input id="inc" placeholder="Pick an author, or search a topic / keyword" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="aulist" aria-autocomplete="list"></div>
           <div class="aulist" id="aulist" role="listbox" aria-label="Authors" hidden></div></div>
           <div class="try">Try: <button data-add="machine learning">machine learning</button><button data-add="biofeedback">biofeedback</button><button data-add="“gene therapy”">“gene therapy”</button><button data-add="(stroke OR concussion) AND rehabilitation">(stroke OR concussion) AND rehabilitation</button></div>
+          <div class="try">Or <a href="/topics" style="color:var(--accent)">browse ready-made topics</a> for health and movement science.</div>
         </div>
         <div class="field">
           <label for="exc">Leave out</label>
@@ -200,6 +207,7 @@ mark{background:var(--hl);color:var(--hl-ink);border-radius:3px;padding:0 2px}
         </div>
         <div class="field" style="margin-bottom:0">
           <div class="sum" id="sum" hidden></div>
+          <button type="button" class="sharebtn" id="share" hidden>Copy a link to share this search</button>
           <label for="mail">Your email</label>
           <div class="email" style="margin-top:6px">
             <input id="mail" type="email" placeholder="you@university.ac.uk" autocomplete="email">
@@ -399,7 +407,7 @@ function renderSummary(){
   el.textContent=c?"⚠ "+c:t;
   el.hidden=false;
 }
-function meta(){renderNotice();renderSummary()}
+function meta(){renderNotice();renderSummary();$("share").hidden=!raw("inc").length}
 
 function hl(text,words){
   let o=esc(text);
@@ -464,6 +472,26 @@ fetch(API+"/api/stats").then(r=>r.json()).then(j=>{
 }).catch(()=>{$("status").textContent="Server not running"});
 document.addEventListener("click",e=>{const d=$("scopebox");if(d.open&&!d.contains(e.target))d.open=false});
 document.addEventListener("keydown",e=>{const d=$("scopebox");if(e.key==="Escape"&&d.open){d.open=false;d.querySelector("summary").focus()}});
+// Links like /?t=tendinopathy&t=%22Achilles%20tendon%22&x=review&f=daily fill the form in, so a search can be shared.
+(function(){
+  const u=new URLSearchParams(location.search),seen=k=>S[k].map(clean);
+  const take=(name,k)=>u.getAll(name).slice(0,10).forEach(v=>{v=v.replace(/\s+/g," ").trim().slice(0,100);if(v&&!seen(k).includes(clean(v)))S[k].push(v)});
+  take("t","inc");take("x","exc");
+  const f=(u.get("f")||"").toLowerCase(),btn=[...document.querySelectorAll("#freq button")].find(b=>b.textContent.toLowerCase()===f);
+  if(btn){document.querySelectorAll("#freq button").forEach(x=>x.setAttribute("aria-pressed",x===btn));S.freq=btn.textContent}
+  if(S.inc.length||S.exc.length){chips("inc");chips("exc");refresh()}
+})();
+const shareBtn=$("share");
+function shareUrl(){
+  const p=new URLSearchParams();raw("inc").forEach(v=>p.append("t",v));raw("exc").forEach(v=>p.append("x",v));p.set("f",S.freq.toLowerCase());
+  return location.origin+location.pathname+"?"+p.toString();
+}
+shareBtn.onclick=async()=>{
+  const url=shareUrl();
+  try{await navigator.clipboard.writeText(url)}catch(e){window.prompt("Copy this link:",url)}
+  shareBtn.textContent="Link copied ✓";setTimeout(()=>{shareBtn.textContent="Copy a link to share this search"},2500);
+};
+
 render();
 </script>
 </body>
