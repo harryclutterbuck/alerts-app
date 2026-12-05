@@ -3,6 +3,8 @@
 Run it as its own process (`python -m margin worker`). Each pass is cheap; the expensive steps run on their own
 timers so a restart never causes a burst of API calls or a duplicate email."""
 import logging
+import os
+import shutil
 import signal
 import time
 from datetime import datetime, timedelta
@@ -27,6 +29,12 @@ def tick(conn, cfg: Config, mailer, now=None, fetch_map=None) -> dict:
         out["ingest"] = run_ingest(conn, cfg, days=cfg.ingest_days, fetch_map=fetch_map)
         db.set_state(conn, "worker_last_ingest", db.iso(now))
         conn.commit()
+    try:                                   # an early warning: a full disk stops sign-ups, ratings and emails
+        du = shutil.disk_usage(os.path.dirname(os.path.abspath(cfg.db_path)))
+        if du.free / du.total < 0.15:
+            log.warning("DISK NEARLY FULL: %.1f GB free of %.1f GB. Increase the disk in Render before it fills.", du.free / 1e9, du.total / 1e9)
+    except OSError:
+        pass
     out["new_matches"] = db.run_matching(conn)
     out["emails_sent"] = digest.send_due(conn, cfg, mailer, now=now)
     if due("worker_last_housekeeping", 24):

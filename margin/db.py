@@ -299,26 +299,60 @@ def cleanup(conn, retention_days=120, signup_days=7, now=None) -> dict:
     return {"unconfirmed_signups_removed": a, "old_papers_removed": p}
 
 
+_BACKUP_TABLES = ("subscribers", "alerts", "papers", "matches", "saved", "feedback", "state")
+
+
 def backup(conn, directory: str, keep: int = 14, now=None) -> str:
     """Snapshot of everything that can't be re-created: subscribers, alerts, queued matches and feedback.
 
     Papers are public and re-downloadable, and they are ~99% of the file (about 2 GB at launch volume), so the
     snapshot keeps only the papers people gave feedback on or saved. A restore brings back every person and alert;
-    the next ingest refills the papers. Safe to run while the app is live."""
+    the next ingest refills the papers. Safe to run while the app is live.
+
+    The snapshot is built from scratch with just those rows. (An earlier version copied the whole database and then
+    deleted from the copy, which briefly needed about three times the database's size in free disk space; on a small
+    disk that ran out half-way and left a multi-gigabyte half-finished file behind.) It is written under a temporary name
+    and only given its real name once finished, so a failure can never leave something that looks like a snapshot."""
     import os
     now = now or now_dt()
+    conn.commit()                                                     # the snapshot is read from the file, so save pending changes first
     os.makedirs(directory, exist_ok=True)
-    path = os.path.join(directory, f"margin-data-{now.strftime('%Y%m%d-%H%M%S')}.db")
-    dest = sqlite3.connect(path)
-    with dest:
-        conn.backup(dest)
-    dest.execute("DELETE FROM papers WHERE id NOT IN (SELECT paper_id FROM feedback) AND id NOT IN (SELECT paper_id FROM saved)")
-    dest.execute("DELETE FROM matches WHERE paper_id NOT IN (SELECT id FROM papers)")
-    dest.execute("INSERT INTO papers_fts(papers_fts) VALUES('rebuild')")
-    dest.commit()
-    dest.execute("VACUUM")
-    dest.close()
-    old = sorted(f for f in os.listdir(directory) if f.startswith("margin-data-") and f.endswith(".db"))
-    for f in old[:-keep]:
+    for f in os.listdir(directory):                                   # leftovers from an interrupted run
+        if f.endswith(".partial"):
+            os.remove(os.path.join(directory, f))
+    final = os.path.join(directory, f"margin-data-{now.strftime('%Y%m%d-%H%M%S')}.db")
+    part = final + ".partial"
+    src_file = conn.execute("PRAGMA database_list").fetchone()[2]
+    dest = sqlite3.connect(part)
+    try:
+        dest.executescript(SCHEMA)
+        dest.execute("ATTACH DATABASE ? AS src", (src_file,))
+        keep_ids = "SELECT paper_id FROM src.feedback UNION SELECT paper_id FROM src.saved"      # src. matters: plain names would read the still-empty copy
+        where = {"papers": f"WHERE id IN ({keep_ids})", "matches": f"WHERE paper_id IN ({keep_ids})"}
+        for t in _BACKUP_TABLES:
+            have = {r[1] for r in dest.execute(f"PRAGMA src.table_info({t})")}
+            cols = [r[1] for r in dest.execute(f"PRAGMA main.table_info({t})") if r[1] in have]
+            if not cols:
+                raise sqlite3.OperationalError(f"backup: table {t} not found")
+            c = ",".join(cols)
+            dest.execute(f"INSERT INTO main.{t}({c}) SELECT {c} FROM src.{t} {where.get(t, '')}")
+        dest.commit()
+        dest.execute("DETACH DATABASE src")
+        dest.close()
+        os.replace(part, final)
+    except BaseException:
+        try:
+            dest.close()
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        raise
+    size = os.path.getsize(final)
+    snaps = sorted(f for f in os.listdir(directory) if f.startswith("margin-data-") and f.endswith(".db"))
+    for f in snaps[:-keep]:
         os.remove(os.path.join(directory, f))
-    return path
+    for f in snaps[-keep:]:                                           # clear out half-finished copies left by the old method
+        fp = os.path.join(directory, f)
+        if fp != final and os.path.getsize(fp) > max(200_000_000, 20 * size):
+            os.remove(fp)
+    return final

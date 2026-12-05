@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections import defaultdict
@@ -331,6 +332,14 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         if cfg.base_url.startswith("https://"):
             r.headers["Strict-Transport-Security"] = "max-age=31536000"
         return r
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def storage_problem(e):                          # e.g. a full disk: say so plainly instead of a bare "Internal Server Error"
+        app.logger.error("Database problem: %s", e)
+        if request.path.startswith("/api/"):
+            return jsonify(error="We can’t save right now. Please try again in a little while."), 503
+        return page("We can’t save that right now", "<p>Something on our side is stopping changes from being saved. "
+                    "Nothing you did is wrong. Please try again in a little while.</p>"), 503
 
     @app.errorhandler(BadInput)
     def bad(e):
