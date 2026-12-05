@@ -84,6 +84,18 @@ def confirm_email(cfg, name, freq, url):
     return subject, html, text
 
 
+def share_links(cfg, groups, limit=3):
+    """[(alert name, link)] for alerts with topics: a link that opens the sign-up page with that search filled in.
+    Contains only the search terms, nothing about the subscriber, so it is safe to forward."""
+    from . import topics
+    out = []
+    for a, _, _ in groups:
+        inc = json.loads(a["include"])
+        if inc:
+            out.append((a["name"], f"{cfg.base_url}/?" + topics.share_query(inc, json.loads(a["exclude"]), a["frequency"])))
+    return out[:limit]
+
+
 def byline(p) -> str:
     authors = json.loads(p["authors"])
     return ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
@@ -229,6 +241,10 @@ def render(cfg: Config, sub, groups, batch=None, suggest=None):
             ad_html = _ad_block(cfg, ad, alert_name, why)
             ad_text = (f"\n-- Sponsored --\n{ad['title']}\n{ad['body']} ({ad['sponsor']})\n{ad['url']}\n"
                        f"Shown because of your alert '{alert_name}'. Why am I seeing this, or hide ads: {why}\n")
+    shares = share_links(cfg, groups)
+    share_html = ("Know a colleague who’d want this? Share: " + " &nbsp;·&nbsp; ".join(
+        f'<a href="{H.escape(u)}" style="color:{ACCENT}">{H.escape(n)}</a>' for n, u in shares) + "<br>") if shares else ""
+    share_text = "".join(f"Share “{n}” with a colleague: {u}\n" for n, u in shares)
     feedback = f"mailto:{cfg.contact_email}?subject={quote('Feedback on ' + cfg.brand)}"
     who = f" {H.escape(cfg.brand)} is run by {H.escape(cfg.operator)}; reply or write to {H.escape(cfg.contact_email)}." if cfg.operator else ""
     html = (f'<!doctype html><html><body style="margin:0;background:#EDF1F7;padding:24px 12px">'
@@ -241,9 +257,10 @@ def render(cfg: Config, sub, groups, batch=None, suggest=None):
             f'<a href="{saved_url}" style="color:{ACCENT}">Saved papers</a> &nbsp;·&nbsp; '
             f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Send feedback</a> &nbsp;·&nbsp; '
             f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a><br>'
+            f'{share_html}'
             f'Rating a paper “Good match” or “Poor match” helps order your future digests.<br>'
             f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex (a free index of research from journals worldwide), PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
-    text = "\n".join(t) + ad_text + f"\nEdit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
+    text = "\n".join(t) + ad_text + f"\n{share_text}Edit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
     headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
     return subject, html, text, headers
 

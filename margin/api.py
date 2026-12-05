@@ -34,6 +34,7 @@ from . import db, tokens
 from .config import Config
 from .digest import byline, confirm_email, link, tag_line, when_text
 from .mailer import make_mailer
+from . import topics as topic_data
 from .rank import doc_tokens, latest_feedback, rerank, suggest_leave_out
 from .matcher import AlertSpec
 from .sources.openalex import search_authors
@@ -219,13 +220,17 @@ if(r){const c=document.getElementById('p'+r);if(c){c.classList.add('flash');c.sc
 
 
 
-def render_list_page(brand, title, lead, items, header=None, tools="", css="", script=""):
+def render_list_page(brand, title, lead, items, header=None, tools="", css="", script="", index_url="", desc=""):
     """A wider page for lists of papers (the 'see all' page and the saved-papers list)."""
     b, h = H.escape(brand), H.escape(header or brand)
     return Response(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-        f'<meta name="robots" content="noindex"><title>{H.escape(title)} · {b}</title>'
+        + (f'<meta name="description" content="{H.escape(desc)}"><link rel="canonical" href="{H.escape(index_url)}">'
+           f'<meta property="og:title" content="{H.escape(title)} · {b}"><meta property="og:description" content="{H.escape(desc)}">'
+           f'<meta property="og:type" content="website"><meta property="og:url" content="{H.escape(index_url)}">' if index_url
+           else '<meta name="robots" content="noindex">') +
+        f'<title>{H.escape(title)} · {b}</title>'
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
         '<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">'
         f'<style>{_PAGE_CSS}{_LIST_CSS}{css}</style></head><body><div class="wrap wide">'
@@ -370,6 +375,86 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
     @app.get("/")
     def home():
         return render_page("index.html")
+
+    # ---- starter topics: ready-made alerts, one click to create, easy to share ----
+    topic_list = topic_data.load()
+    topic_cache: dict = {}                              # slug -> (when, preview), so search engines and visitors don't re-run searches
+
+    def topic_url(t, freq=None):
+        return "/?" + topic_data.share_query(t["include"], t["exclude"], freq)
+
+    def topic_preview(t):
+        hit = topic_cache.get(t["slug"])
+        if hit and time.time() - hit[0] < 3600:
+            return hit[1]
+        spec = AlertSpec.build(0, t["include"], t["exclude"])
+        res = db.preview(conn(), spec, days=30, limit=5)
+        topic_cache[t["slug"]] = (time.time(), res)
+        return res
+
+    _TOPIC_CSS = """
+.grp{font:600 12px var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--mute);margin:26px 0 10px}
+.tcard{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center}
+@media(max-width:520px){.tcard{grid-template-columns:1fr}.tcard .btn{justify-self:start}}
+.tcard h2 a{color:var(--ink)}
+.tcard p{margin:4px 0 0;max-width:none;font-size:14px}
+.tcard .btn{padding:9px 16px;font-size:14px;white-space:nowrap}
+.cta{margin:6px 0 22px}
+.tp{margin:0 0 10px;padding:0 0 10px;border-bottom:1px solid var(--line)}
+.tp:last-child{border:0;margin:0;padding:0}
+.tp a{font:600 16px/1.3 var(--serif);color:var(--accent);text-decoration:none}
+.tp div{font-size:12.5px;color:var(--mute);margin-top:2px}
+"""
+
+    @app.get("/topics")
+    def topics_index():
+        if not topic_list:
+            return page("No topics yet", "<p>Check back soon.</p>"), 404
+        out, group = [], None
+        for t in topic_list:
+            if t["group"] != group:
+                group = t["group"]
+                out.append(f'<div class="grp">{H.escape(group)}</div>')
+            out.append(f'<article class="paper tcard"><div><h2><a href="/topics/{t["slug"]}">{H.escape(t["title"])}</a></h2>'
+                       f'<p>{H.escape(t["blurb"])}</p></div><a class="btn" href="{H.escape(topic_url(t))}">Get alerts</a></article>')
+        return list_page("Starter topics", "Pick a ready-made alert and tweak it before you subscribe, or "
+                         "<a href=\"/\">build your own</a>. Every one is free and has a one-click unsubscribe.",
+                         "".join(out), css=_TOPIC_CSS, index_url=f"{cfg.base_url}/topics",
+                         desc=f"Ready-made research alerts for health and movement science, from {cfg.brand}: new papers on tendinopathy, ACL rehabilitation, "
+                              "strength training, physical activity and more, by email.")
+
+    @app.get("/topics/<slug>")
+    def topic_page(slug):
+        t = next((x for x in topic_list if x["slug"] == slug), None)
+        if not t:
+            return page("Topic not found", "<p>That starter topic doesn’t exist. <a href='/topics'>See all topics</a>.</p>"), 404
+        res = topic_preview(t)
+        papers = "".join(
+            f'<div class="tp"><a href="{H.escape(p["url"] or "#")}" rel="noopener">{H.escape(p["title"])}</a>'
+            f'<div>{H.escape(" · ".join(x for x in [p["venue"], p["published"]] if x))}</div></div>' for p in res["papers"])
+        n = res["count"]
+        recent = (f'<div class="paper"><b>New in the last 30 days: {n:,}{"+" if res["capped"] else ""} {"paper" if n == 1 else "papers"}</b>'
+                  f'<div style="margin-top:12px">{papers}</div></div>') if n else ""
+        more = "".join(f'<a href="/topics/{x["slug"]}">{H.escape(x["title"])}</a>' for x in topic_list
+                       if x["group"] == t["group"] and x["slug"] != slug)
+        terms = ", ".join(t["include"])
+        cta = f'<div class="cta"><a class="btn" href="{H.escape(topic_url(t))}">Get alerts on this topic</a></div>'
+        return list_page(t["title"], H.escape(t["blurb"]) + f" We search for: <i>{H.escape(terms)}</i>. You can change this before you subscribe.",
+                         cta + recent, tools=("<a href='/topics'>All topics</a>" + more), css=_TOPIC_CSS,
+                         index_url=f"{cfg.base_url}/topics/{slug}",
+                         desc=f"{t['blurb']} Free email alerts for new research on {t['title'].lower()}, from {cfg.brand}.")
+
+    @app.get("/sitemap.xml")
+    def sitemap():
+        urls = [f"{cfg.base_url}/", f"{cfg.base_url}/topics"] + [f"{cfg.base_url}/topics/{t['slug']}" for t in topic_list]
+        body = "".join(f"<url><loc>{H.escape(u)}</loc></url>" for u in urls)
+        return Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + body + "</urlset>",
+                        mimetype="application/xml")
+
+    @app.get("/robots.txt")
+    def robots():
+        private = "".join(f"Disallow: /{p}\n" for p in ("f/", "s/", "all/", "saved/", "ml/", "ads/", "manage", "confirm", "unsubscribe", "api/", "outbox"))
+        return Response(f"User-agent: *\nAllow: /\n{private}Sitemap: {cfg.base_url}/sitemap.xml\n", mimetype="text/plain")
 
     @app.get("/manage")
     def manage_page():
@@ -542,8 +627,8 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
         return page("Why am I seeing this?", explain + "<form method=post><input type=hidden name=off value=1>"
                     "<button class='btn'>Hide sponsored messages</button></form>")
 
-    def list_page(title, lead, items, tools="", css="", script=""):
-        return render_list_page(cfg.brand, title, lead, items, cfg.logo_text(), tools, css, script)
+    def list_page(title, lead, items, tools="", css="", script="", index_url="", desc=""):
+        return render_list_page(cfg.brand, title, lead, items, cfg.logo_text(), tools, css, script, index_url, desc)
 
     def batch_alert(token):
         """(token payload, alert row) for a valid 'all' link, else (None, None)."""

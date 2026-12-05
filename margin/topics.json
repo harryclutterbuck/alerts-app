@@ -1,0 +1,304 @@
+[
+ {
+  "slug": "acl-injury-rehabilitation",
+  "group": "Injury and rehabilitation",
+  "title": "ACL injury and rehabilitation",
+  "blurb": "New research on anterior cruciate ligament injury, surgery, return to sport and rehabilitation.",
+  "include": [
+   "\"anterior cruciate ligament\"",
+   "\"ACL reconstruction\"",
+   "ACL AND (rehabilitation OR injury)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "tendinopathy",
+  "group": "Injury and rehabilitation",
+  "title": "Tendinopathy",
+  "blurb": "Achilles, patellar and other tendon problems: loading programmes, pain and treatment.",
+  "include": [
+   "tendinopathy",
+   "tendinitis",
+   "\"Achilles tendon\" AND (rupture OR pain OR rehabilitation)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "low-back-pain",
+  "group": "Injury and rehabilitation",
+  "title": "Low back pain",
+  "blurb": "Causes, exercise therapy and management of low back pain.",
+  "include": [
+   "\"low back pain\"",
+   "\"lower back pain\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "hamstring-injuries",
+  "group": "Injury and rehabilitation",
+  "title": "Hamstring injuries",
+  "blurb": "Risk factors, prevention and rehabilitation of hamstring strains.",
+  "include": [
+   "hamstring AND (injury OR injuries OR strain)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "knee-osteoarthritis",
+  "group": "Injury and rehabilitation",
+  "title": "Knee osteoarthritis",
+  "blurb": "Exercise, weight management and other non-surgical approaches to knee osteoarthritis.",
+  "include": [
+   "\"knee osteoarthritis\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "shoulder-pain-rotator-cuff",
+  "group": "Injury and rehabilitation",
+  "title": "Shoulder pain and rotator cuff",
+  "blurb": "Rotator cuff problems and shoulder pain: assessment, exercise and surgery.",
+  "include": [
+   "\"rotator cuff\"",
+   "\"shoulder pain\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "concussion-in-sport",
+  "group": "Injury and rehabilitation",
+  "title": "Concussion in sport",
+  "blurb": "Diagnosis, recovery and long-term effects of sport-related concussion.",
+  "include": [
+   "\"sport-related concussion\"",
+   "concussion AND (sport OR athletes OR rugby OR football)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "running-injuries",
+  "group": "Injury and rehabilitation",
+  "title": "Running injuries",
+  "blurb": "What causes injuries in runners and how to prevent and treat them.",
+  "include": [
+   "\"running-related injury\"",
+   "\"running injuries\"",
+   "runners AND injury"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "pain-science",
+  "group": "Injury and rehabilitation",
+  "title": "Pain science and chronic pain",
+  "blurb": "Chronic pain, pain education and how exercise and rehabilitation can help.",
+  "include": [
+   "\"chronic pain\" AND (exercise OR rehabilitation OR physiotherapy)",
+   "\"pain neuroscience education\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "resistance-training",
+  "group": "Training and performance",
+  "title": "Resistance and strength training",
+  "blurb": "Strength, muscle growth and programming for resistance training.",
+  "include": [
+   "\"resistance training\"",
+   "\"strength training\"",
+   "hypertrophy AND training"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "high-intensity-interval-training",
+  "group": "Training and performance",
+  "title": "High-intensity interval training",
+  "blurb": "HIIT and sprint interval training: fitness, health and performance effects.",
+  "include": [
+   "\"high-intensity interval training\"",
+   "HIIT",
+   "\"sprint interval training\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "endurance-running",
+  "group": "Training and performance",
+  "title": "Endurance and running performance",
+  "blurb": "Marathon and endurance training, running economy and pacing.",
+  "include": [
+   "marathon",
+   "\"endurance training\"",
+   "\"running economy\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "sleep-recovery-athletes",
+  "group": "Training and performance",
+  "title": "Sleep and recovery in athletes",
+  "blurb": "How sleep and recovery strategies affect training and performance.",
+  "include": [
+   "sleep AND (athletes OR athletic)",
+   "recovery AND athletes"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "sports-nutrition",
+  "group": "Training and performance",
+  "title": "Sports nutrition and supplements",
+  "blurb": "Fuelling, hydration and evidence on supplements such as creatine and caffeine.",
+  "include": [
+   "\"sports nutrition\"",
+   "creatine",
+   "caffeine AND exercise"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "training-load-injury-prevention",
+  "group": "Training and performance",
+  "title": "Training load and injury prevention",
+  "blurb": "Monitoring load and reducing injury risk in athletes and teams.",
+  "include": [
+   "\"training load\"",
+   "\"injury prevention\" AND athletes"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "female-athlete-health",
+  "group": "Training and performance",
+  "title": "Female athlete health",
+  "blurb": "Research on female athletes, including the menstrual cycle and energy availability.",
+  "include": [
+   "\"female athletes\"",
+   "\"menstrual cycle\" AND (exercise OR athletes)",
+   "\"relative energy deficiency\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "youth-athlete-development",
+  "group": "Training and performance",
+  "title": "Youth athlete development",
+  "blurb": "Talent development, growth and training in young athletes.",
+  "include": [
+   "\"youth athletes\"",
+   "\"young athletes\"",
+   "\"talent development\" AND sport"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "physical-activity-mental-health",
+  "group": "Health and physical activity",
+  "title": "Physical activity and mental health",
+  "blurb": "Exercise for depression, anxiety and wellbeing.",
+  "include": [
+   "\"physical activity\" AND (depression OR anxiety OR \"mental health\")"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "exercise-cardiovascular-health",
+  "group": "Health and physical activity",
+  "title": "Exercise and cardiovascular health",
+  "blurb": "Exercise and heart health, hypertension and cardiac rehabilitation.",
+  "include": [
+   "exercise AND (\"cardiovascular disease\" OR \"heart failure\" OR hypertension)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "older-adults-falls",
+  "group": "Health and physical activity",
+  "title": "Exercise in older adults and falls",
+  "blurb": "Staying strong and preventing falls as people age.",
+  "include": [
+   "\"older adults\" AND (exercise OR \"physical activity\")",
+   "\"falls prevention\"",
+   "\"fall prevention\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "sedentary-behaviour",
+  "group": "Health and physical activity",
+  "title": "Sedentary behaviour",
+  "blurb": "Sitting time and the health effects of too much sedentary behaviour.",
+  "include": [
+   "\"sedentary behaviour\"",
+   "\"sedentary behavior\"",
+   "\"sitting time\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "exercise-and-cancer",
+  "group": "Health and physical activity",
+  "title": "Exercise and cancer",
+  "blurb": "Exercise during and after cancer treatment.",
+  "include": [
+   "exercise AND cancer AND (survivors OR oncology OR chemotherapy)"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "exercise-type-2-diabetes",
+  "group": "Health and physical activity",
+  "title": "Exercise and type 2 diabetes",
+  "blurb": "Exercise and physical activity for preventing and managing type 2 diabetes.",
+  "include": [
+   "\"type 2 diabetes\" AND (exercise OR \"physical activity\")"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "exercise-pregnancy-postpartum",
+  "group": "Health and physical activity",
+  "title": "Exercise in pregnancy and postpartum",
+  "blurb": "Safe and effective exercise during pregnancy and after birth.",
+  "include": [
+   "pregnancy AND exercise",
+   "postpartum AND exercise"
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "wearables-movement-tracking",
+  "group": "Methods and technology",
+  "title": "Wearables and movement tracking",
+  "blurb": "Wearable sensors, accelerometers and tracking of exercise and activity.",
+  "include": [
+   "wearable AND (exercise OR athletes OR \"physical activity\")",
+   "accelerometer AND \"physical activity\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "biomechanics-gait",
+  "group": "Methods and technology",
+  "title": "Biomechanics and gait",
+  "blurb": "Movement analysis, gait and the mechanics of loading.",
+  "include": [
+   "biomechanics",
+   "\"gait analysis\""
+  ],
+  "exclude": []
+ },
+ {
+  "slug": "physiotherapy-trials",
+  "group": "Methods and technology",
+  "title": "Physiotherapy trials",
+  "blurb": "Randomised controlled trials in physiotherapy and rehabilitation.",
+  "include": [
+   "physiotherapy AND \"randomised controlled trial\"",
+   "physiotherapy AND \"randomized controlled trial\""
+  ],
+  "exclude": []
+ }
+]
