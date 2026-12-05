@@ -170,6 +170,7 @@ h1{font-size:clamp(28px,4vw,38px);margin:0}
 const API=location.protocol==="file:"?"http://127.0.0.1:5000":"";
 const TOKEN=new URLSearchParams(location.search).get("t")||"";
 const SRC={openalex:"OpenAlex",pubmed:"PubMed",arxiv:"arXiv",biorxiv:"bioRxiv",europepmc:"Europe PMC"};
+const SRCLONG={openalex:"OpenAlex (most journals worldwide)",pubmed:"PubMed (health & biomedical)"};
 const PUB=["openalex","pubmed"],PRE=["arxiv","biorxiv","europepmc"];   // one switch controls every preprint server
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -359,7 +360,7 @@ function mountEditor(id){
   +'<div class="field tight"><label>Leave out</label><p class="sub">Papers containing these terms are skipped.</p><div class="box" id="ee'+id+'"></div></div>'
   +'<div class="field tight"><span class="lab">Where to look</span>'
   +'<div class="grp"><span class="grplab">Published papers</span><div class="opts">'
-  +PUB.map(s=>'<label><input type="checkbox" data-s="'+s+'"'+(D.sources.has(s)?" checked":"")+'>'+SRC[s]+'</label>').join("")+'</div></div>'
+  +PUB.map(s=>'<label><input type="checkbox" data-s="'+s+'"'+(D.sources.has(s)?" checked":"")+'>'+(SRCLONG[s]||SRC[s])+'</label>').join("")+'</div></div>'
   +'<div class="grp"><span class="grplab">Preprints</span><div class="opts"><label style="grid-column:1/-1"><input type="checkbox" id="ep'+id+'"'+(D.pre?" checked":"")+'>Include preprints from all preprint servers</label></div>'
   +'<details class="tip"><summary>What’s a preprint?</summary><div class="tipbody"><p>A preprint is a paper that authors make publicly available before it has completed peer review at a journal. Preprints let findings circulate months ahead of formal publication, but because they have not been independently evaluated, their methods, results and conclusions may change, or the work may never be published. Treat them as provisional evidence.</p>'
   +'<p>Every preprint is labelled “not peer reviewed” in your results and emails. Servers searched include arXiv, bioRxiv, medRxiv, SSRN, Research Square, PsyArXiv, SportRxiv, Preprints.org, ChemRxiv and others.</p></div></details></div>'

@@ -44,6 +44,7 @@ h1{font:400 clamp(30px,4.4vw,46px)/1.08 var(--serif);letter-spacing:-.02em;margi
 .field{margin-bottom:22px}
 .field>label,.field>.lab{display:block;font-weight:600;margin-bottom:3px}
 .sub{color:var(--mute);font-size:13px;margin:0 0 9px}
+.srcnote{color:var(--mute);font-size:12.5px}
 .tip{margin:0 0 10px;font-size:13px}
 .tip summary{cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:600;list-style:none;border-radius:6px}
 .tip summary::-webkit-details-marker{display:none}
@@ -173,9 +174,13 @@ mark{background:var(--hl);color:var(--hl-ink);border-radius:3px;padding:0 2px}
           <span class="lab">Where to look</span>
           <div class="grp"><span class="grplab">Published papers</span>
             <div class="opts" id="src">
-              <label><input type="checkbox" value="OpenAlex" checked>OpenAlex</label>
-              <label><input type="checkbox" value="PubMed" checked>PubMed</label>
+              <label><input type="checkbox" value="OpenAlex" checked><span>OpenAlex <span class="srcnote">(most journals worldwide)</span></span></label>
+              <label><input type="checkbox" value="PubMed" checked><span>PubMed <span class="srcnote">(health &amp; biomedical)</span></span></label>
             </div>
+            <details class="tip"><summary>What do these cover?</summary><div class="tipbody">
+              <p><b>OpenAlex</b> is a free, open index of published research from journals, publishers and university repositories around the world, across every subject. It is one of the largest catalogues of the scholarly literature, so for most topics it is the one that finds the most.</p>
+              <p><b>PubMed</b> is the US National Library of Medicine’s database of health and biomedical research. There’s a lot of overlap with OpenAlex, but PubMed is where some clinical papers show up first. Duplicates are merged, so you won’t get the same paper twice.</p>
+            </div></details>
           </div>
           <div class="grp"><span class="grplab">Preprints</span>
             <div class="opts"><label style="grid-column:1/-1"><input type="checkbox" id="pre" checked>Include preprints from all preprint servers</label></div>
@@ -453,7 +458,7 @@ fetch(API+"/api/stats").then(r=>r.json()).then(j=>{
   if(!j.papers){$("status").textContent="Live · collecting papers";$("scope").textContent="We are collecting the first batch of new papers now. Check back in a few minutes.";$("scopebox").hidden=false;return}
   const n=j.papers.toLocaleString(),since=j.since?new Date(j.since+"T00:00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"UTC"}):"";
   $("status").textContent="Live · "+n+" new papers"+(since?" since "+since:"");
-  $("scope").textContent="We check OpenAlex, PubMed, Europe PMC and arXiv "+(j.every_hours===1?"every hour":"every "+j.every_hours+" hours")+(j.updated?" (last checked "+checkedAgo(j.updated)+")":"")+
+  $("scope").textContent="We check OpenAlex (a free index of research from journals worldwide), PubMed, Europe PMC and arXiv "+(j.every_hours===1?"every hour":"every "+j.every_hours+" hours")+(j.updated?" (last checked "+checkedAgo(j.updated)+")":"")+
     " and keep the latest "+j.keep_days+" days, so this isn’t the whole literature. Your alert watches for new papers from the moment you confirm it.";
   $("scopebox").hidden=false;
 }).catch(()=>{$("status").textContent="Server not running"});
