@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#3A39E8">
+<title>How we find papers – {{BRAND}}</title>
+<meta name="description" content="Where {{BRAND}} gets its papers, how matching works, and how your Good match and Poor match ratings are used.">
+<style>
+:root{--bg:#EDF1F7;--ink:#101828;--mute:#5B6577;--accent:#3A39E8;--card:#fff;--line:#D9DFEA}
+@media (prefers-color-scheme:dark){:root{--bg:#0C1220;--ink:#E9EDF6;--mute:#9AA5BA;--accent:#8B8BFF;--card:#141C2E;--line:#27324A}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:42em;margin:0 auto;padding:36px 20px 64px}
+h1{font:400 clamp(30px,5vw,42px)/1.1 Georgia,serif;margin:.2em 0 .4em}
+h2{font:600 20px Georgia,serif;margin:1.8em 0 .3em}
+p,li{color:var(--ink)} .mute{color:var(--mute)} a{color:var(--accent)}
+</style></head><body><main>
+<p><a href="/">← {{HEADER}}</a></p>
+<h1>How we find papers</h1>
+<p class="mute">{{BRAND}} checks several free, open scholarly sources for new papers and emails you the ones that match your alerts. Here is where the papers come from and how matching works.</p>
+
+<h2>Where the papers come from</h2>
+<ul>
+<li><b>OpenAlex</b>, a free, open index of published research from journals, publishers and university repositories around the world, across every subject. For most topics it finds the most.</li>
+<li><b>PubMed</b>, the database of health and biomedical research from the US National Library of Medicine (NLM). Data from PubMed is provided by the NLM. {{BRAND}} is not endorsed by or affiliated with the NLM.</li>
+<li><b>Europe PMC</b>, the life-sciences literature service run by the European Bioinformatics Institute (EMBL-EBI) and partners.</li>
+<li><b>arXiv</b> and other preprint servers. Every preprint is labelled “not peer reviewed”. Thank you to arXiv for use of its open access interoperability. {{BRAND}} is not endorsed by or affiliated with arXiv.</li>
+</ul>
+<p>The same paper often appears in more than one source. We merge duplicates so you only get it once.</p>
+
+<h2>What you see in an email</h2>
+<p>For each match we show the title, authors, journal, date and a short extract of the abstract, with a link to the paper on the publisher’s or repository’s own site. Abstracts belong to their publishers and authors; we only show a short extract to help you decide whether to read on.</p>
+
+<h2>How matching works</h2>
+<p>Your search words are compared with each paper’s title and abstract. Words are matched as whole words, you can use AND, OR, brackets and “quotes”, and any words you ask us to leave out are removed. Alerts that follow an author use the author’s identifier in OpenAlex where there is one.</p>
+
+<h2>How your ratings are used</h2>
+<p>When you mark a paper “Good match” or “Poor match”, we use it to put better papers first in your future emails, to suggest words you might want to leave out, and (unless you turn it off) to suggest a few similar papers under “You might also like”. Your ratings are used for your own alerts only. See the <a href="/privacy">privacy notice</a> for the full details.</p>
+
+<p class="mute" style="margin-top:2em">Questions or corrections? <a href="mailto:{{CONTACT}}">{{CONTACT}}</a></p>
+</main></body></html>
