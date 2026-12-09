@@ -108,6 +108,8 @@ def clean_alert(d: dict, partial=False) -> dict:
     return out
 
 
+_ICONS = '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#3A39E8">'
+
 _PAGE_CSS = """
 :root{--bg:#EDF1F7;--panel:#fff;--ink:#101828;--mute:#5B6577;--line:#D9DFEA;--accent:#3A39E8;--accent-ink:#fff;--ok:#0F7B53;
 --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--serif:"Newsreader",Georgia,"Times New Roman",serif}
@@ -139,7 +141,7 @@ def render_simple_page(brand, title, body, tick=False, header=None):
     return Response(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-        f'<title>{H.escape(title)} · {b}</title>'
+        f'{_ICONS}<title>{H.escape(title)} · {b}</title>'
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
         '<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">'
         f'<style>{_PAGE_CSS}</style></head><body><div class="wrap">'
@@ -230,7 +232,7 @@ def render_list_page(brand, title, lead, items, header=None, tools="", css="", s
            f'<meta property="og:title" content="{H.escape(title)} · {b}"><meta property="og:description" content="{H.escape(desc)}">'
            f'<meta property="og:type" content="website"><meta property="og:url" content="{H.escape(index_url)}">' if index_url
            else '<meta name="robots" content="noindex">') +
-        f'<title>{H.escape(title)} · {b}</title>'
+        f'{_ICONS}<title>{H.escape(title)} · {b}</title>'
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
         '<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">'
         f'<style>{_PAGE_CSS}{_LIST_CSS}{css}</style></head><body><div class="wrap wide">'
@@ -455,6 +457,14 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
     def robots():
         private = "".join(f"Disallow: /{p}\n" for p in ("f/", "s/", "all/", "saved/", "ml/", "ads/", "manage", "confirm", "unsubscribe", "api/", "outbox"))
         return Response(f"User-agent: *\nAllow: /\n{private}Sitemap: {cfg.base_url}/sitemap.xml\n", mimetype="text/plain")
+
+    @app.get("/favicon.svg")
+    @app.get("/favicon.ico")
+    @app.get("/apple-touch-icon.png")
+    def icons():
+        resp = send_from_directory(web_dir, request.path.lstrip("/"))
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
 
     @app.get("/manage")
     def manage_page():
