@@ -246,25 +246,29 @@ def render(cfg: Config, sub, groups, batch=None, suggest=None):
             ad_text = (f"\n-- Sponsored --\n{ad['title']}\n{ad['body']} ({ad['sponsor']})\n{ad['url']}\n"
                        f"Shown because of your alert '{alert_name}'. Why am I seeing this, or hide ads: {why}\n")
     shares = share_links(cfg, groups)
-    share_html = ("Know a colleague who’d want this? Share: " + " &nbsp;·&nbsp; ".join(
-        f'<a href="{H.escape(u)}" style="color:{ACCENT}">{H.escape(n)}</a>' for n, u in shares) + "<br>") if shares else ""
+    share_html = ("<div style=\"margin-top:8px\">Know a colleague who’d want this? " + " &nbsp;·&nbsp; ".join(
+        f'<a href="{H.escape(u)}" style="color:{ACCENT}">{H.escape(n)}</a>' for n, u in shares) + "</div>") if shares else ""
     share_text = "".join(f"Share “{n}” with a colleague: {u}\n" for n, u in shares)
     feedback = f"mailto:{cfg.contact_email}?subject={quote('Feedback on ' + cfg.brand)}"
     who = f" {H.escape(cfg.brand)} is run by {H.escape(cfg.operator)}; reply or write to {H.escape(cfg.contact_email)}." if cfg.operator else ""
+    sources_url = f"{cfg.base_url}/sources"
+    who = f", run by {H.escape(cfg.operator)}" if cfg.operator else ""
     html = (f'<!doctype html><html><body style="margin:0;background:#EDF1F7;padding:24px 12px">'
             f'<div style="max-width:620px;margin:0 auto;background:#fff;border:1px solid {LINE};border-radius:14px;padding:26px 28px">'
             f'<div style="font:600 22px {SERIF};color:{INK}">{H.escape(cfg.brand)}</div>'
             f'<div style="font:italic 16px {SERIF};color:{INK};margin-top:14px">Here’s what’s new for your alerts.</div>'
             f'{body}{ad_html}'
-            f'<div style="border-top:1px solid {LINE};margin-top:26px;padding-top:14px;font:12px {SANS};color:{MUTE}">'
-            f'<a href="{manage}" style="color:{ACCENT}">Edit or pause your alerts</a> &nbsp;·&nbsp; '
+            f'<div style="border-top:1px solid {LINE};margin-top:26px;padding-top:16px;font:12px/1.7 {SANS};color:{MUTE};text-align:center">'
+            f'<a href="{manage}" style="color:{ACCENT}">Edit or pause</a> &nbsp;·&nbsp; '
             f'<a href="{saved_url}" style="color:{ACCENT}">Saved papers</a> &nbsp;·&nbsp; '
-            f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Send feedback</a> &nbsp;·&nbsp; '
-            f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a><br>'
+            f'<a href="{H.escape(feedback)}" style="color:{ACCENT}">Feedback</a> &nbsp;·&nbsp; '
+            f'<a href="{unsub}" style="color:{MUTE}">Unsubscribe</a>'
             f'{share_html}'
-            f'Rating a paper “Good match” or “Poor match” helps order your future digests.<br>'
-            f'You’re receiving this because you confirmed an alert at {H.escape(cfg.brand)}.{who}<br>Paper data from OpenAlex (a free index of research from journals worldwide), PubMed, Europe PMC and arXiv. Thank you to arXiv for use of its open access interoperability.</div></div></body></html>')
-    text = "\n".join(t) + ad_text + f"\n{share_text}Edit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "")
+            f'<div style="margin-top:12px;font-size:11px;color:#7A8497">Sent because you confirmed an alert at {H.escape(cfg.brand)}{who}. '
+            f'Papers from OpenAlex, PubMed, Europe PMC and arXiv. '
+            f'<a href="{sources_url}" style="color:#7A8497;text-decoration:underline">How we find papers and use your ratings</a></div>'
+            f'</div></div></body></html>')
+    text = "\n".join(t) + ad_text + f"\n{share_text}Edit or pause: {manage}\nSaved papers: {saved_url}\nFeedback: {cfg.contact_email}\nUnsubscribe: {unsub}\n" + (f"\n{cfg.brand} is run by {cfg.operator} ({cfg.contact_email}).\n" if cfg.operator else "") + f"Papers from OpenAlex, PubMed, Europe PMC and arXiv. How we find papers and use your ratings: {sources_url}\n"
     headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
     return subject, html, text, headers
 

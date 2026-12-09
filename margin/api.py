@@ -448,7 +448,7 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
 
     @app.get("/sitemap.xml")
     def sitemap():
-        urls = [f"{cfg.base_url}/", f"{cfg.base_url}/topics"] + [f"{cfg.base_url}/topics/{t['slug']}" for t in topic_list]
+        urls = [f"{cfg.base_url}/", f"{cfg.base_url}/topics", f"{cfg.base_url}/sources"] + [f"{cfg.base_url}/topics/{t['slug']}" for t in topic_list]
         body = "".join(f"<url><loc>{H.escape(u)}</loc></url>" for u in urls)
         return Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + body + "</urlset>",
                         mimetype="application/xml")
@@ -469,6 +469,10 @@ def create_app(cfg: Config | None = None, mailer=None) -> Flask:
     @app.get("/manage")
     def manage_page():
         return render_page("manage.html")
+
+    @app.get("/sources")
+    def sources():
+        return render_page("sources.html")
 
     @app.get("/privacy")
     def privacy():
