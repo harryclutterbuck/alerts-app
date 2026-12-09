@@ -1498,6 +1498,33 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn("health and movement science", topics_page)
         self.assertIn("Other fields", topics_page)
 
+    def test_a_read_timeout_from_a_source_is_retried_instead_of_aborting_the_pull(self):
+        import io, urllib.request
+        from unittest import mock
+        from margin.sources import http as sh
+
+        class Reply(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        calls = []
+        def flaky(req, timeout=None):
+            calls.append(1)
+            if len(calls) < 3:
+                raise TimeoutError("The read operation timed out")
+            return Reply(b"ok")
+        with mock.patch.object(urllib.request, "urlopen", flaky), mock.patch.object(sh.time, "sleep", lambda s: None):
+            self.assertEqual(sh.get("https://example.org/x"), b"ok")
+        self.assertEqual(len(calls), 3)
+        calls.clear()
+        def always(req, timeout=None):
+            calls.append(1)
+            raise TimeoutError("The read operation timed out")
+        with mock.patch.object(urllib.request, "urlopen", always), mock.patch.object(sh.time, "sleep", lambda s: None):
+            with self.assertRaises(TimeoutError):
+                sh.get("https://example.org/x", retries=3)                      # still gives up eventually, and says why
+        self.assertEqual(len(calls), 3)
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
