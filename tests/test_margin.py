@@ -1577,5 +1577,16 @@ class PipelineTests(unittest.TestCase):
     def test_default_emails_show_at_most_ten_papers_per_alert(self):
         self.assertEqual(self.cfg.max_per_alert, 10)
 
+class HighlightTests(unittest.TestCase):
+    def test_whole_words_only_and_no_markup_damage(self):
+        from margin import digest as d
+        out = d._highlight("chronic low back pain; BFRT allows low-load exercise, blood flow", {"low", "back", "pain"})
+        self.assertIn("allows low-load", out.replace('<span style="background:#FFE98A">low</span>', "low"))
+        self.assertNotIn("al<span", out)
+        self.assertNotIn("fl<span", out)
+        self.assertEqual(out.count("<span"), 4)          # low, back, pain, and the hyphenated 'low'
+        self.assertEqual(out.count("background"), out.count("<span"))   # 'back' never marked inside 'background'
+
+
 if __name__ == "__main__":
     unittest.main()
