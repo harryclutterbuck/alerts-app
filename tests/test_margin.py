@@ -772,7 +772,7 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(h.index("Sponsored"), h.index("Unsubscribe"))
         self.assertEqual(h.count("Sponsored"), 1)
         self.assertIn("-- Sponsored --", mail["text"])
-        self.assertIn("Send feedback", h)
+        self.assertIn("Feedback</a>", h)
 
     def test_an_ad_on_another_topic_is_not_shown(self):
         mail = self._ad_setup([dict(self.AD, keywords=["tendinopathy"])], ads_enabled=True)
@@ -898,7 +898,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn(">Good match</a>", h)
         self.assertIn(">Poor match</a>", h)
         self.assertNotIn("More like this", h)
-        self.assertIn("helps order your future digests", h)
+        self.assertIn("How we find papers and use your ratings", h)
         for path in ("/", "/manage"):
             page = self.client.get(path).data.decode()
             self.assertIn("completed peer review at a journal", page)
@@ -1586,6 +1586,20 @@ class HighlightTests(unittest.TestCase):
         self.assertNotIn("fl<span", out)
         self.assertEqual(out.count("<span"), 4)          # low, back, pain, and the hyphenated 'low'
         self.assertEqual(out.count("background"), out.count("<span"))   # 'back' never marked inside 'background'
+
+
+class SourcesPageTests(unittest.TestCase):
+    def test_sources_page_has_credits_and_is_in_the_sitemap(self):
+        from margin.api import create_app
+        from margin.config import Config
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        app = create_app(Config(db_path=os.path.join(d, "t.db"), base_url="https://x.test", operator="Op", contact_email="a@b.test"))
+        c = app.test_client()
+        body = c.get("/sources").data.decode()
+        for needle in ("OpenAlex", "PubMed", "National Library of Medicine", "Europe PMC", "Thank you to arXiv for use of its open access interoperability", "not endorsed"):
+            self.assertIn(needle, body)
+        self.assertIn("https://x.test/sources", c.get("/sitemap.xml").data.decode())
 
 
 if __name__ == "__main__":
