@@ -1525,6 +1525,20 @@ class PipelineTests(unittest.TestCase):
                 sh.get("https://example.org/x", retries=3)                      # still gives up eventually, and says why
         self.assertEqual(len(calls), 3)
 
+    def test_the_site_has_an_icon_on_every_kind_of_page(self):
+        for path, mime in (("/favicon.svg", "image/svg+xml"), ("/favicon.ico", "image/vnd.microsoft.icon"), ("/apple-touch-icon.png", "image/png")):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertIn(r.mimetype, (mime, "image/x-icon"), path)
+            self.assertIn("max-age", r.headers["Cache-Control"])
+            self.assertGreater(len(r.data), 200)
+        self.assertEqual(self.client.get("/favicon.ico").data[:4], b"\x00\x00\x01\x00")          # a real .ico file
+        self.assertEqual(self.client.get("/apple-touch-icon.png").data[:8], b"\x89PNG\r\n\x1a\n")
+        for path in ("/", "/manage", "/privacy", "/topics", "/topics/tendinopathy", "/unsubscribe/junk", "/all/junk"):
+            page = self.client.get(path).data.decode()
+            self.assertIn('rel="icon" href="/favicon.svg"', page, path)
+            self.assertIn('rel="apple-touch-icon"', page, path)
+
     def test_preview_includes_papers_by_followed_authors(self):
         self._paper(1, author_ids=["A5000001"], published=db.now_dt().date().isoformat())
         self._paper(2, author_ids=["A1"], published=db.now_dt().date().isoformat())
