@@ -1,3 +1,4 @@
+import http.client
 import time
 import urllib.error
 import urllib.parse
@@ -19,7 +20,9 @@ def get(url: str, params: dict | None = None, headers: dict | None = None, retri
                 time.sleep(min(wait, 60))
                 continue
             raise
-        except urllib.error.URLError:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
+            # A timeout while *reading* the reply is a plain TimeoutError, not a URLError, so it used to skip the retries
+            # and abort a whole pull from that source. Treat it like any other temporary network hiccup.
             if attempt < retries - 1:
                 time.sleep(2 ** (attempt + 1))
                 continue
