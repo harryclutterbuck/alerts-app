@@ -123,9 +123,13 @@ def _snippet(text, n=300):
 
 
 def _highlight(escaped, words):
-    for w in sorted(words, key=len, reverse=True):
-        escaped = re.sub(f"({re.escape(H.escape(w))})", rf'<span style="background:{HL}">\1</span>', escaped, flags=re.I)
-    return escaped
+    """Highlight whole words only, in one pass, so a word is never marked inside another word
+    ('low' in 'allows') or inside the markup we have just added ('back' in 'background')."""
+    ws = sorted({H.escape(w) for w in words if w}, key=len, reverse=True)
+    if not ws:
+        return escaped
+    pat = re.compile(r"(?<![\w&#;])(" + "|".join(re.escape(w) for w in ws) + r")(?!\w)", re.I)
+    return pat.sub(rf'<span style="background:{HL}">\1</span>', escaped)
 
 
 def _words(alert):
